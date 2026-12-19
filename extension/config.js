@@ -33,6 +33,43 @@ const TW2K = {
         return u.href;
     },
 
+    // Relay version this extension ships with (relay/worker.js VERSION).
+    RELAY_VERSION: "4.0.0",
+
+    // -1, 0 or 1, comparing dotted versions like "3.2.0" and "4.0.0".
+    compareVersions(a, b) {
+        const pa = String(a || "0").split(".").map(Number);
+        const pb = String(b || "0").split(".").map(Number);
+        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const d = (pa[i] || 0) - (pb[i] || 0);
+            if (d) return d > 0 ? 1 : -1;
+        }
+        return 0;
+    },
+
+    // POST to the relay with the key in the body (never in the URL).
+    async callRelay(relayUrl, relayKey, payload) {
+        return fetch(TW2K.buildUrl(relayUrl), {
+            method: "POST",
+            cache: "no-store",
+            body: JSON.stringify({ ...payload, key: relayKey }),
+        });
+    },
+
+    // Can this browser decode the HEVC Twitch uses for 1440p?
+    canPlayHevc() {
+        try {
+            const MS = globalThis.MediaSource;
+            if (!MS || typeof MS.isTypeSupported !== "function") return false;
+            return (
+                MS.isTypeSupported('video/mp4; codecs="hev1.1.6.L150.90"') ||
+                MS.isTypeSupported('video/mp4; codecs="hvc1.1.6.L150.90"')
+            );
+        } catch {
+            return false;
+        }
+    },
+
     async load() {
         const d = await chrome.storage.local.get(["enabled", "relayUrl", "relayKey", "proxyUrl"]);
 

@@ -27,12 +27,18 @@ function loadBridge(chrome) {
     return { post, listeners };
 }
 
+const chrome_listeners = [];
 function fakeChrome() {
+    chrome_listeners.length = 0;
     const sent = [];
     return {
         sent,
         storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
-        runtime: { id: "ext", sendMessage: async (msg) => sent.push(msg) },
+        runtime: {
+            id: "ext",
+            sendMessage: async (msg) => sent.push(msg),
+            onMessage: { addListener: (fn) => (chrome_listeners.push(fn)) },
+        },
     };
 }
 
@@ -64,4 +70,31 @@ test("stops quietly when sendMessage throws synchronously", async () => {
     const { post, listeners } = loadBridge(chrome);
     assert.doesNotThrow(() => post(STATUS));
     assert.equal(listeners.size, 0);
+});
+
+test("answers the popup with the latest status and fresh stats", async () => {
+    const chrome = fakeChrome();
+    const { post } = loadBridge(chrome);
+    post(STATUS);
+    post({ __tw2k: "stats", stats: { width: 2560, height: 1440, fps: 60, bitrateKbps: 9900, evil: "<img>" } });
+    let reply;
+    chrome_listeners[0]({ action: "getPlayback" }, {}, (r) => (reply = r));
+    assert.equal(reply.status.maxRes, "QUAD_HD");
+    assert.equal(reply.stats.height, 1440);
+    assert.equal(reply.stats.evil, undefined, "unknown fields are dropped");
+});
+
+test("passes relay settings to the page as JSON", async () => {
+    const chrome = fakeChrome();
+    chrome.storage.local.get = async () => ({ enabled: true, relayUrl: "https://r.example.workers.dev/", relayKey: "k".repeat(20) });
+    const listeners = new Set();
+    const window = { addEventListener: (t, fn) => listeners.add(fn), removeEventListener: () => {} };
+    const dataset = {};
+    const ctx = { URL, window, document: { documentElement: { dataset } }, chrome };
+    vm.createContext(ctx);
+    vm.runInContext(CONFIG + "\n" + BRIDGE, ctx);
+    await new Promise((r) => setTimeout(r, 0));
+    const relay = JSON.parse(dataset.tw2kRelay);
+    assert.equal(relay.url, "https://r.example.workers.dev/");
+    assert.equal(relay.key, "k".repeat(20));
 });

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const HOOK_SRC = readFileSync(new URL("../extension/hook.js", import.meta.url), "utf8");
-const PROXY = "https://relay.example.workers.dev/?key=k";
+const RELAY = { url: "https://relay.example.workers.dev/", key: "relay-key-1234567890" };
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123";
 
 // In-memory BroadcastChannel shared between the fake page and worker scopes.
@@ -30,11 +30,12 @@ function makeBus() {
 }
 
 // Minimal page environment for hook.js
-function loadHook({ proxy = PROXY, cookie = `x=1; auth-token=${TOKEN}`, relayHeaders = {} } = {}) {
+function loadHook({ relay = RELAY, cookie = `x=1; auth-token=${TOKEN}`, relayHeaders = {}, videos = [] } = {}) {
     const blobs = new Map();
     const created = [];
     const fetchCalls = [];
     const posted = [];
+    const intervals = [];
     const BroadcastChannel = makeBus();
 
     class FakeWorker {
@@ -62,7 +63,13 @@ function loadHook({ proxy = PROXY, cookie = `x=1; auth-token=${TOKEN}`, relayHea
         location: { href: "https://www.twitch.tv/somechannel", origin: "https://www.twitch.tv" },
         BroadcastChannel,
         postMessage: (data, origin) => posted.push({ data, origin }),
-        document: { cookie, documentElement: { dataset: proxy ? { tw2kProxy: proxy } : {} } },
+        document: {
+            cookie,
+            documentElement: { dataset: relay ? { tw2kRelay: JSON.stringify(relay) } : {} },
+            querySelectorAll: () => videos,
+        },
+        performance,
+        setInterval: (fn) => intervals.push(fn),
         XMLHttpRequest: class {
             open(method, url) {
                 this.url = url;
@@ -78,10 +85,11 @@ function loadHook({ proxy = PROXY, cookie = `x=1; auth-token=${TOKEN}`, relayHea
         },
         Worker: FakeWorker,
     };
+    const tick = () => intervals.forEach((fn) => fn());
     page.window = page;
     vm.createContext(page);
     vm.runInContext(HOOK_SRC, page);
-    return { page, blobs, created, fetchCalls, posted, BroadcastChannel, relayHeaders };
+    return { page, blobs, created, fetchCalls, posted, BroadcastChannel, relayHeaders, tick };
 }
 
 // Run the code that hook.js generated for a worker in a fake worker scope
@@ -127,9 +135,11 @@ test("worker sends usher playlists to the relay with auth", async () => {
     const { scope, fetchCalls } = runWorkerCode(blobs.get(created[0].url).text);
 
     await scope.fetch("https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8?a=1");
-    assert.equal(fetchCalls[0].url, PROXY);
+    // the key goes in the body, never in the URL
+    assert.equal(fetchCalls[0].url, RELAY.url);
     const body = JSON.parse(fetchCalls[0].opts.body);
     assert.equal(body.type, "usher");
+    assert.equal(body.key, RELAY.key);
     assert.equal(body.auth, `OAuth ${TOKEN}`);
 });
 
@@ -143,7 +153,7 @@ test("worker leaves other requests alone", async () => {
 });
 
 test("does nothing to workers when the extension is off", () => {
-    const { page, created } = loadHook({ proxy: "" });
+    const { page, created } = loadHook({ relay: null });
     new page.Worker("https://assets.twitch.tv/assets/player-worker.js");
     assert.equal(created[0].url, "https://assets.twitch.tv/assets/player-worker.js");
 });
@@ -220,4 +230,67 @@ test("status from another tab's player is ignored", async () => {
 
     assert.equal(tabA.posted.length, 1);
     assert.equal(tabA.posted[0].data.status.maxRes, "QUAD_HD");
+});
+
+test("reports variants, relay version and login with the status", async () => {
+    const relayHeaders = { "X-TW2K-MaxRes": "QUAD_HD", "X-TW2K-Variants": "1440:60:hev1,1080:60:avc1", "X-TW2K-Version": "4.0.0" };
+    const env = loadHook({ relayHeaders });
+    new env.page.Worker("https://assets.twitch.tv/assets/player-worker.js");
+    const { scope } = runWorkerCode(env.blobs.get(env.created[0].url).text, { BroadcastChannel: env.BroadcastChannel, relayHeaders });
+    await scope.fetch("https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8");
+    await new Promise((r) => setTimeout(r, 0));
+    const st = env.posted.find((p) => p.data.__tw2k === "status").data.status;
+    assert.equal(st.variants, "1440:60:hev1,1080:60:avc1");
+    assert.equal(st.relayVersion, "4.0.0");
+    assert.equal(st.loggedIn, true);
+});
+
+test("counts segment bytes from the worker and posts playback stats", async () => {
+    let frames = 0;
+    const video = {
+        videoWidth: 2560,
+        videoHeight: 1440,
+        paused: false,
+        currentTime: 10,
+        buffered: { length: 1, end: () => 11.5 },
+        getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+        getVideoPlaybackQuality: () => ({ totalVideoFrames: (frames += 120), droppedVideoFrames: 0 }),
+    };
+    const env = loadHook({ videos: [video] });
+    new env.page.Worker("https://assets.twitch.tv/assets/player-worker.js");
+    const segHeaders = { "Content-Length": "2500000" };
+    const { scope } = runWorkerCode(env.blobs.get(env.created[0].url).text, { BroadcastChannel: env.BroadcastChannel, relayHeaders: segHeaders });
+
+    await scope.fetch("https://video-edge-abc.fra05.abs.hls.ttvnw.net/v1/segment/xyz.ts");
+    await new Promise((r) => setTimeout(r, 0));
+    env.tick();
+    env.tick();
+
+    const stats = env.posted.filter((p) => p.data.__tw2k === "stats").at(-1).data.stats;
+    assert.equal(stats.width, 2560);
+    assert.equal(stats.height, 1440);
+    assert.equal(stats.buffer, 1.5);
+    assert.ok(stats.bitrateKbps > 0, "bitrate from segment bytes");
+});
+
+test("falls back to ?key= once for a relay before 4.0", async () => {
+    const env = loadHook();
+    new env.page.Worker("https://assets.twitch.tv/assets/player-worker.js");
+    const calls = [];
+    const scope = {
+        console: { log() {}, warn() {}, error() {} }, URL, setTimeout, clearTimeout,
+        importScripts: () => {},
+        fetch: async (url, opts) => {
+            calls.push(String(url));
+            const ok = String(url).includes("key=");
+            return { ok, status: ok ? 200 : 403, headers: { get: () => "" }, text: async () => "" };
+        },
+    };
+    scope.self = scope;
+    vm.createContext(scope);
+    vm.runInContext(env.blobs.get(env.created[0].url).text, scope);
+    const r = await scope.fetch("https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8");
+    assert.equal(r.status, 200);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].startsWith(RELAY.url + "?key="));
 });

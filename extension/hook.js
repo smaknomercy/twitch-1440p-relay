@@ -9,7 +9,8 @@
 //      patch injected before the player code runs.
 // Only usher master-playlist requests are sent to the relay.
 //
-// Results are reported to the extension (toolbar badge):
+// The patch also counts the bytes of video segments (for the bitrate
+// in the popup). Everything is reported to the extension:
 //   worker --BroadcastChannel--> page --postMessage--> bridge.js
 // ============================================================
 
@@ -17,11 +18,12 @@
     "use strict";
 
     // Self-contained: this function is also stringified into workers.
-    function installFetchPatch(scope, getProxy, getAuth, report, tag) {
+    function installFetchPatch(scope, getRelay, getAuth, report, countBytes, tag) {
         if (scope.__tw2kPatched) return;
         scope.__tw2kPatched = true;
 
         const nativeFetch = scope.fetch.bind(scope);
+        const SEGMENT_RE = /\.hls\.ttvnw\.net\/v1\/segment\//;
 
         scope.fetch = async function (input, init) {
             let url = "";
@@ -34,14 +36,22 @@
                             : (input && input.url) || "";
             } catch {}
 
-            const proxy = getProxy();
-            if (proxy && url.includes("usher.ttvnw.net/") && url.includes(".m3u8")) {
+            const relay = getRelay();
+            if (relay && url.includes("usher.ttvnw.net/") && url.includes(".m3u8")) {
                 try {
                     const auth = await getAuth();
-                    const r = await nativeFetch(proxy, {
-                        method: "POST",
-                        body: JSON.stringify({ type: "usher", url, auth }),
-                    });
+                    const body = JSON.stringify({ type: "usher", key: relay.key, url, auth });
+                    let r = await nativeFetch(relay.url, { method: "POST", body });
+                    let legacyKey = false;
+                    if (r.status === 403 && !relay.url.includes("key=")) {
+                        // Relays before 4.0 read the key only from the URL.
+                        const legacyUrl = relay.url + (relay.url.includes("?") ? "&" : "?") + "key=" + encodeURIComponent(relay.key);
+                        const retry = await nativeFetch(legacyUrl, { method: "POST", body });
+                        if (retry.ok) {
+                            r = retry;
+                            legacyKey = true;
+                        }
+                    }
                     if (r.ok) {
                         let reasons = {};
                         try {
@@ -51,7 +61,11 @@
                             ok: true,
                             maxRes: r.headers.get("X-TW2K-MaxRes") || "",
                             height: Number(r.headers.get("X-TW2K-Height")) || 0,
+                            variants: r.headers.get("X-TW2K-Variants") || "",
+                            relayVersion: r.headers.get("X-TW2K-Version") || "",
                             reasons,
+                            loggedIn: !!auth,
+                            legacyKey,
                         });
                         console.log(
                             tag,
@@ -68,14 +82,20 @@
                     try {
                         detail = (await r.text()).slice(0, 200);
                     } catch {}
-                    report({ ok: false, error: `relay ${r.status}` });
+                    report({ ok: false, status: r.status, error: `relay ${r.status}` });
                     console.warn(tag, "Relay returned", r.status, detail, "— falling back to direct");
                 } catch (e) {
-                    report({ ok: false, error: "relay unreachable" });
+                    report({ ok: false, status: 0, error: "relay unreachable" });
                     console.warn(tag, "Relay failed — falling back to direct:", e);
                 }
             }
-            return nativeFetch(input, init);
+
+            const response = await nativeFetch(input, init);
+            if (SEGMENT_RE.test(url)) {
+                const n = Number(response.headers.get("Content-Length")) || 0;
+                if (n > 0) countBytes(n);
+            }
+            return response;
         };
 
         console.log(tag, "fetch patch installed");
@@ -85,7 +105,18 @@
     const CHANNEL = "tw2k-relay";
     // BroadcastChannel reaches every Twitch tab; tag messages with this page's id.
     const PAGE_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    const getProxy = () => document.documentElement.dataset.tw2kProxy || "";
+
+    // Relay settings come from bridge.js as JSON in a data attribute.
+    function getRelay() {
+        const raw = document.documentElement.dataset.tw2kRelay;
+        if (!raw) return null;
+        try {
+            const r = JSON.parse(raw);
+            return r && r.url && r.key ? { url: String(r.url), key: String(r.key) } : null;
+        } catch {
+            return null;
+        }
+    }
 
     // Twitch keeps the session OAuth token in the "auth-token" cookie.
     function getAuth() {
@@ -93,9 +124,18 @@
         return m ? "OAuth " + decodeURIComponent(m[1]) : "";
     }
 
-    // ---- Status reporting ----
+    // ---- Reporting to bridge.js ----
     function reportToExtension(status) {
         window.postMessage({ __tw2k: "status", status }, location.origin);
+    }
+
+    // Segment bytes from the last ~10 s, for the bitrate.
+    const BYTES_WINDOW_MS = 10000;
+    const bytesLog = [];
+    function countBytes(n) {
+        const now = performance.now();
+        bytesLog.push([now, n]);
+        while (bytesLog.length && now - bytesLog[0][0] > BYTES_WINDOW_MS) bytesLog.shift();
     }
 
     // The page answers workers' auth requests with the current cookie,
@@ -107,6 +147,7 @@
             if (!d) return;
             if (d.pageId !== PAGE_ID) return;
             if (d.type === "status") reportToExtension(d.status);
+            if (d.type === "bytes" && Number(d.n) > 0) countBytes(Number(d.n));
             if (d.type === "auth-request") bc.postMessage({ type: "auth", pageId: PAGE_ID, id: d.id, auth: getAuth() });
         };
     } catch {}
@@ -146,19 +187,87 @@
             });
     }
 
-    // Runs inside workers (stringified): send status to the page.
-    function workerReporter(channelName, pageId) {
+    // Runs inside workers (stringified): send a message of the given type to the page.
+    function workerPoster(channelName, pageId, type, field) {
         let bc = null;
-        return (status) => {
+        return (value) => {
             try {
                 bc = bc || new BroadcastChannel(channelName);
-                bc.postMessage({ type: "status", pageId, status });
+                bc.postMessage({ type, pageId, [field]: value });
             } catch {}
         };
     }
 
+    // ---- Playback stats for the popup ----
+    // Every 2 s, from the biggest <video> on the page.
+    function pickVideo() {
+        let best = null;
+        let bestArea = 0;
+        for (const v of document.querySelectorAll("video")) {
+            const rect = v.getBoundingClientRect();
+            const area = rect.width * rect.height;
+            if (v.videoWidth && area > bestArea) {
+                best = v;
+                bestArea = area;
+            }
+        }
+        return best;
+    }
+
+    let lastSample = null;
+    function sampleStats() {
+        const v = pickVideo();
+        if (!v) {
+            lastSample = null;
+            return;
+        }
+        const now = performance.now();
+        const q = typeof v.getVideoPlaybackQuality === "function" ? v.getVideoPlaybackQuality() : null;
+        const total = q ? q.totalVideoFrames : 0;
+        const dropped = q ? q.droppedVideoFrames : 0;
+
+        let fps = 0;
+        let droppedPct = 0;
+        if (lastSample && now > lastSample.t) {
+            const dt = (now - lastSample.t) / 1000;
+            const dTotal = total - lastSample.total;
+            fps = dTotal > 0 ? dTotal / dt : 0;
+            droppedPct = dTotal > 0 ? ((dropped - lastSample.dropped) / dTotal) * 100 : 0;
+        }
+        lastSample = { t: now, total, dropped };
+
+        let buffer = 0;
+        try {
+            if (v.buffered.length) buffer = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
+        } catch {}
+
+        let bitrateKbps = 0;
+        if (bytesLog.length) {
+            const span = Math.max(2000, Math.min(BYTES_WINDOW_MS, now - bytesLog[0][0]));
+            const bytes = bytesLog.reduce((sum, [, n]) => sum + n, 0);
+            bitrateKbps = Math.round((bytes * 8) / span);
+        }
+
+        window.postMessage(
+            {
+                __tw2k: "stats",
+                stats: {
+                    width: v.videoWidth,
+                    height: v.videoHeight,
+                    fps: Math.round(fps),
+                    droppedPct: Math.max(0, Math.round(droppedPct * 10) / 10),
+                    buffer: Math.round(buffer * 10) / 10,
+                    bitrateKbps,
+                    paused: v.paused,
+                },
+            },
+            location.origin
+        );
+    }
+    setInterval(sampleStats, 2000);
+
     // ---- 1. Main window ----
-    installFetchPatch(window, getProxy, getAuth, reportToExtension, TAG);
+    installFetchPatch(window, getRelay, getAuth, reportToExtension, countBytes, TAG);
 
     // ---- 2. Workers ----
     const NativeWorker = window.Worker;
@@ -173,9 +282,9 @@
 
     class TW2KWorker extends NativeWorker {
         constructor(scriptURL, options) {
-            const proxy = getProxy();
+            const relay = getRelay();
             const isModule = options && options.type === "module";
-            if (!proxy || isModule) {
+            if (!relay || isModule) {
                 super(scriptURL, options);
                 return;
             }
@@ -190,10 +299,13 @@
                 body = `importScripts(${JSON.stringify(absUrl)});`;
             }
 
+            const ch = JSON.stringify(CHANNEL);
+            const pid = JSON.stringify(PAGE_ID);
             const code =
-                `(${installFetchPatch.toString()})(self, () => ${JSON.stringify(proxy)}, ` +
-                `(${workerAuth.toString()})(${JSON.stringify(CHANNEL)}, ${JSON.stringify(PAGE_ID)}, ${JSON.stringify(getAuth())}), ` +
-                `(${workerReporter.toString()})(${JSON.stringify(CHANNEL)}, ${JSON.stringify(PAGE_ID)}), "[Twitch 2K][worker]");\n` +
+                `(${installFetchPatch.toString()})(self, () => (${JSON.stringify(relay)}), ` +
+                `(${workerAuth.toString()})(${ch}, ${pid}, ${JSON.stringify(getAuth())}), ` +
+                `(${workerPoster.toString()})(${ch}, ${pid}, "status", "status"), ` +
+                `(${workerPoster.toString()})(${ch}, ${pid}, "bytes", "n"), "[Twitch 2K][worker]");\n` +
                 body;
             const wrapped = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
             super(wrapped, options);
