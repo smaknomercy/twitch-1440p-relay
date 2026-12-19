@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.0.0 — 2026-12-19
+
+Update both the extension and the relay. The popup offers the relay update; until then, a 3.x relay keeps working.
+
+- Setup page: deploys the relay to your Cloudflare account through the Cloudflare API, with a key and the US placement, from a token with one permission. No Node.js or Wrangler needed. Opens after install.
+- New popup: the quality that is actually playing (resolution, frame rate, codec, bitrate, dropped frames), the signal chain Relay → Key → US → Login → HEVC, and the reason and fix when 1440p is missing.
+- HEVC check: the popup and setup page say when the browser can't decode the HEVC that Twitch uses for 1440p.
+- Relay updates from the popup, in place, keeping the address and key.
+- The relay key travels in the request body, not the URL, so it stays out of Cloudflare's request logs.
+- Relay 4.0.0: key in the body or an X-Relay-Key header, playlist variants and its version in response headers.
+- Nightly check against live Twitch that opens an issue when something breaks.
+- New look, reworked with the unslop method.
+
 ## 3.2.1 — 2026-12-19
 
 - Fixed an error (`Cannot read properties of undefined (reading 'sendMessage')`) on Twitch tabs that stayed open after the extension was turned off or reloaded.

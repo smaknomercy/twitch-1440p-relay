@@ -47,10 +47,11 @@ sequenceDiagram
     P->>T: video segments (direct, not proxied)
 ```
 
-- `extension/hook.js` runs in the page and wraps `window.Worker`, injecting a `fetch` patch into the player's worker. Only usher `.m3u8` requests are redirected to your relay.
-- `extension/bridge.js` passes the relay settings to the page and reports playback status back to the extension (toolbar badge).
+- `extension/hook.js` runs in the page and wraps `window.Worker`, injecting a `fetch` patch into the player's worker. Only usher `.m3u8` requests are redirected to your relay. It also measures what is playing (resolution, frame rate, bitrate, dropped frames).
+- `extension/bridge.js` passes the relay settings to the page and reports back to the popup and the toolbar badge.
+- `extension/setup.html` deploys the relay to your Cloudflare account through the Cloudflare API, with the US placement.
 - `relay/worker.js` requests a fresh token from Twitch GQL, swaps it into the usher URL and returns the playlist.
-- `relay/wrangler.toml` pins the Worker near `aws:us-east-1`. Without this, Cloudflare runs it in the data center closest to you, and Twitch sees your region again.
+- The relay runs near `aws:us-east-1`. Without that, Cloudflare runs it in the data center closest to you, and Twitch sees your region again.
 
 <details>
 <summary>Proof: player stats with the extension on</summary>
@@ -60,125 +61,114 @@ sequenceDiagram
 
 > 1440p only appears if the **streamer** broadcasts in 1440p (Enhanced Broadcasting). Twitch uses HEVC for it, so your browser needs HEVC hardware decoding (Chrome on recent macOS/Windows with hardware acceleration enabled).
 
-## Security — read this
+## What this involves — read this
 
-- **The relay receives your Twitch session token.** It's needed to get a 1440p token on your behalf. The relay forwards it to `gql.twitch.tv` only and never logs or stores it. **Only ever use a relay you deployed yourself.** Never paste someone else's Worker URL into the extension.
-- The relay requires an access key (`?key=...`). Without it, it answers `403`, so nobody else can use your Worker or your quota.
-- The relay only accepts `https://usher.ttvnw.net` URLs (checked by parsed hostname) and only issues `PlaybackAccessToken` queries.
+- **The relay receives your Twitch session token.** Twitch gives 1440p only to signed-in viewers, so the relay asks for the stream as you. It forwards the token to `gql.twitch.tv` only and never logs or stores it. **Only use a relay you deployed yourself.** Never enter someone else's relay address in the extension.
+- **Setup uses a Cloudflare API token once**, with a single permission (Workers Scripts: Edit), to upload the relay. The extension keeps it in memory for that one step and doesn't store it. Give it a short expiry and delete it afterwards.
+- **Your Twitch account asks for streams from a US address** while you watch from elsewhere. It works today, but Twitch may treat it as unusual activity, and it may go against Twitch's Terms of Service. Use at your own risk.
+- The relay needs its key (`RELAY_KEY`) on every request; without it, it answers `403`, so nobody else can use your Worker. The extension sends the key in the request body, so it doesn't end up in Cloudflare's request logs.
+- The relay only fetches `https://usher.ttvnw.net` playlists (checked by parsed hostname) and only asks Twitch for playback tokens.
 
 ## Setup
 
-You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account.
+You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account, Chrome (or Edge, Brave, Opera), and to be signed in to Twitch.
 
-### 1. Deploy the relay
+### 1. Install the extension
 
-**Option A — command line** (needs [Node.js](https://nodejs.org) 20+):
+1. Download `twitch-1440p-relay-extension-*.zip` from [Releases](https://github.com/smaknomercy/twitch-1440p-relay/releases) and unzip it.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the unzipped folder.
+
+The setup page opens by itself.
+
+### 2. Deploy the relay from the setup page
+
+<img src="docs/images/setup.png" width="420" align="right" alt="Setup page: create a Cloudflare token, paste it, deploy the relay">
+
+1. Click **Create token in Cloudflare**. Cloudflare opens with the one permission the relay needs already selected. Set the expiry to 7 days, create the token and copy it.
+2. Paste it and click **Deploy relay**. Chrome asks to let the extension reach `api.cloudflare.com` and `workers.dev`: allow it.
+3. The page uploads the relay, makes a key, pins the relay to the US and checks where Twitch sees it.
+
+When the signal chain is green, open a stream that broadcasts in 1440p. Delete the Cloudflare token afterwards.
+
+<br clear="right">
+
+### Or deploy the relay with Wrangler
+
+If you'd rather not give the extension a Cloudflare token (needs [Node.js](https://nodejs.org) 20+):
 
 ```bash
 git clone https://github.com/smaknomercy/twitch-1440p-relay.git
 cd twitch-1440p-relay/relay
 
-npx wrangler login                  # opens the browser, click Allow
+npx wrangler login
 npx wrangler deploy                 # prints https://twitch-relay.<you>.workers.dev
 openssl rand -hex 16                # copy the output
-npx wrangler secret put RELAY_KEY   # paste it when asked
+npx wrangler secret put RELAY_KEY   # paste it
 ```
 
-**Option B — Deploy button** (experimental):
+Then choose **I already have a relay** on the setup page and enter the address and key. Deploy with Wrangler, not by pasting the code into the Cloudflare dashboard editor: the US placement lives in `wrangler.toml` and would be lost.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/smaknomercy/twitch-1440p-relay/tree/main/relay)
+## Using it
 
-Cloudflare copies the repo to your GitHub account, builds the relay and asks for `RELAY_KEY`. Replace the placeholder with a random key of at least 16 characters (`openssl rand -hex 16`); the relay refuses to run with the placeholder.
+<img src="docs/images/popup.png" width="300" align="right" alt="Popup: 1440p60 playing, HEVC, 9.9 Mbps, a drawing of the 1440p frame over the 1080p one, and the signal chain all green">
 
-Either way, the relay must run with the US placement from `wrangler.toml`. If you edit the code in the Cloudflare dashboard editor instead, that setting is lost and Twitch sees your own region again.
+The popup shows what is playing on the current tab and, when 1440p is missing, why:
 
-### 2. Install the extension
+- the quality that is actually playing, with codec, bitrate and dropped frames;
+- the **signal chain**: Relay → Key → US → Login → HEVC, with the broken link marked;
+- the fix, when there is one: turn on hardware acceleration, sign in to Twitch, update or redeploy the relay, or pick 1440p in the player's menu.
 
-1. Download `twitch-1440p-relay-extension-*.zip` from [Releases](https://github.com/smaknomercy/twitch-1440p-relay/releases) and unzip it, or use the `extension` folder from the clone.
-2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and select that folder.
-4. Pin the extension and open its popup.
-
-### 3. Connect and test
-
-<img src="docs/images/popup.png" width="300" align="right" alt="Extension popup: relay URL and key, Test relay shows US, logged in, max quality">
-
-1. In the popup, paste your relay URL (`https://twitch-relay.<you>.workers.dev`) and your `RELAY_KEY`.
-2. Open any Twitch stream and click **Test relay**. You should see:
-   - **Twitch sees:** `US, ...`
-   - **Logged in:** `yes`
-   - **Max quality:** `1440p` or `2160p`
-3. Turn **Enable bypass** on and reload the stream page.
-
-The toolbar badge shows the best quality the current stream offers:
+The toolbar badge shows the best quality the current stream offers: green (**2K**, **1080**, …) when Twitch doesn't limit you, yellow with the reason in the tooltip when it does, and **ERR** when the relay failed and the stream plays without it.
 
 <img src="docs/images/badge.png" width="180" alt="Toolbar with a green 2K badge on the extension icon">
-
-- green **2K** / **1080** / … — Twitch doesn't limit you;
-- yellow — Twitch limits quality, hover for the reason;
-- **ERR** — the relay failed and the stream plays without it.
 
 <br clear="right">
 
 ### Updating
 
-Pull the new version, then update both parts:
-
-```bash
-git pull
-cd relay && npx wrangler deploy
-```
-
-and press ↻ on the extension in `chrome://extensions` (or load the new ZIP from Releases).
+Load the new ZIP from Releases (or `git pull`) and press ↻ on the extension in `chrome://extensions`. When the relay is older than the extension, the popup offers **Update**: paste a Cloudflare token and the relay is replaced in place, with the same address and key. With Wrangler: `git pull`, then `cd relay && npx wrangler deploy`.
 
 ## Troubleshooting
 
-Start with **Test relay** in the popup:
-
-| Result | What to do |
-|---|---|
-| Relay: `can't reach it` | Check the relay URL. |
-| Relay: `wrong key` | The key in the popup doesn't match `RELAY_KEY`. |
-| Relay: `RELAY_KEY not set on the relay` | Set it: `npx wrangler secret put RELAY_KEY` (16+ characters). |
-| Twitch sees: not `US` | The relay isn't using the US placement. Redeploy with `npx wrangler deploy` from the `relay` folder. |
-| Logged in: `no` | Log in to Twitch in this browser. |
-| Max quality: `1080p (AUTHZ_…)` | Twitch still limits quality; the reason code says why. |
-
-If the test passes but the stream has no 1440p option, open DevTools on the stream page (`Cmd+Option+J` / `Ctrl+Shift+J`) and filter the console by `Twitch 2K`:
+Open the popup on the stream first: it names the problem in most cases. If it doesn't, open DevTools on the stream page (`Cmd+Option+J` / `Ctrl+Shift+J`) and filter the console by `Twitch 2K`:
 
 | Console | Meaning |
 |---|---|
-| `Usher playlist via relay. Max resolution: QUAD_HD … logged in: yes` | Working. Pick 1440p in the player settings. If it's still missing, the streamer isn't broadcasting in 1440p. |
+| `Usher playlist via relay. Max resolution: QUAD_HD … logged in: yes` | Working. If there's still no 1440p, the streamer isn't broadcasting in 1440p. |
 | `Relay returned 502 …` | Twitch rejected the token request. The message after it says why. |
 | No `Twitch 2K` lines at all | The extension is off, or the page wasn't reloaded after turning it on. |
 
-You can also check the relay without the extension: open `https://twitch-relay.<you>.workers.dev/?key=<YOUR_KEY>&channel=<channel>` (or `&vod=<id>`). This check is anonymous, so it shows `AUTHZ_NOT_LOGGED_IN` for 1440p — that's expected.
+You can also open `https://twitch-relay.<you>.workers.dev/?key=<YOUR_KEY>&channel=<channel>` (or `&vod=<id>`) in a tab. This check is anonymous, so it shows `AUTHZ_NOT_LOGGED_IN` for 1440p, which is expected.
 
 ## Permissions
 
-- `storage` — relay URL, key and on/off state.
-- `cookies` — read Twitch's `auth-token` cookie for **Test relay**.
-- `https://www.twitch.tv/*` — run on Twitch pages.
+- `storage`: relay address, key and on/off state.
+- `cookies`: read Twitch's `auth-token` cookie, to show whether you're signed in and to ask the relay for a 1440p token.
+- `https://www.twitch.tv/*`: run on Twitch pages.
+- Asked for only when you deploy from the setup page: `https://api.cloudflare.com/*` and `https://*.workers.dev/*`.
 
 ## Development
 
 ```bash
-npm run check   # syntax check
-npm test        # relay and extension tests (node:test, no dependencies)
+npm run check        # syntax check
+npm test             # relay and extension tests (node:test, no dependencies)
+npm run sync-relay   # copy relay/worker.js into the extension after changing it
+node scripts/twitch-compat.mjs   # check against live Twitch
 ```
 
-CI runs both on every push. Pushing a `v*` tag that matches `extension/manifest.json` builds the extension ZIP and publishes a release with notes from `CHANGELOG.md`.
+CI runs the tests on every push, and every night checks that Twitch still answers the way the relay expects; when it doesn't, it opens an issue. Pushing a `v*` tag that matches `extension/manifest.json` builds the extension ZIP and publishes a release with notes from `CHANGELOG.md`.
 
 ## Limitations
 
-- Twitch can change its player or token checks at any time and break this.
+- Twitch can change its player or token checks at any time and break this. The nightly check should notice first.
 - The relay's token is requested from a different IP than yours. It works today, but Twitch could start enforcing a match.
-- Bypassing regional restrictions may go against Twitch's Terms of Service. Use at your own risk.
+- Chrome-based browsers only for now. Firefox may come later; 1440p there also depends on its HEVC support.
 
 ## Credits
 
 - Original extension: [ddaccu/twitch-2k-unlocker](https://github.com/ddaccu/twitch-2k-unlocker)
 - Ideas from [TTV LOL PRO](https://github.com/younesaassila/ttv-lol-pro) and [K-Twitch-Bypass](https://github.com/Kwabang/K-Twitch-Bypass)
+- Interface reworked with [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir))
 
 ## License
 
