@@ -20,17 +20,32 @@ TW2K.load().then(({ enabled, relayUrl, relayKey }) => {
 });
 
 // Forward playback status from hook.js to the background (toolbar badge).
-window.addEventListener("message", (e) => {
+function forwardStatus(e) {
     if (e.source !== window || !e.data || e.data.__tw2k !== "status") return;
+
+    // The extension was turned off or reloaded while this page stayed open:
+    // this script has lost its connection to it, so stop listening.
+    if (!globalThis.chrome || !chrome.runtime || !chrome.runtime.id) {
+        window.removeEventListener("message", forwardStatus);
+        return;
+    }
+
     const st = e.data.status || {};
-    chrome.runtime
-        .sendMessage({
-            action: "status",
-            ok: !!st.ok,
-            maxRes: String(st.maxRes || ""),
-            height: Number(st.height) || 0,
-            reasons: st.reasons && typeof st.reasons === "object" ? st.reasons : {},
-            error: String(st.error || ""),
-        })
-        .catch(() => {});
-});
+    try {
+        chrome.runtime
+            .sendMessage({
+                action: "status",
+                ok: !!st.ok,
+                maxRes: String(st.maxRes || ""),
+                height: Number(st.height) || 0,
+                reasons: st.reasons && typeof st.reasons === "object" ? st.reasons : {},
+                error: String(st.error || ""),
+            })
+            .catch(() => {});
+    } catch {
+        // "Extension context invalidated" is thrown synchronously in some cases.
+        window.removeEventListener("message", forwardStatus);
+    }
+}
+
+window.addEventListener("message", forwardStatus);

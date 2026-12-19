@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.2.1 — 2026-12-19
+
+- Fixed an error (`Cannot read properties of undefined (reading 'sendMessage')`) on Twitch tabs that stayed open after the extension was turned off or reloaded.
+
 ## 3.2.0 — 2026-11-19
 
 Update both the extension and the relay (`cd relay && npx wrangler deploy`).
