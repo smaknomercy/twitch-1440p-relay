@@ -63,7 +63,7 @@ const TW2KDiagnose = (() => {
         const fps = (stats && stats.fps >= 20 ? Math.round(stats.fps / 10) * 10 : 0) || (v && v.fps) || 0;
         const meta = [`${width}×${height}`];
         if (v && v.codec) meta.push(codecName(v.codec));
-        if (stats && stats.bitrateKbps) meta.push(`${(stats.bitrateKbps / 1000).toFixed(1)} Mbps`);
+        if (stats && stats.bitrateKbps >= 100) meta.push(`${(stats.bitrateKbps / 1000).toFixed(1)} Mbps`);
         if (stats) meta.push(`${stats.droppedPct || 0}% dropped`);
         return { main: `${height}p`, rest: fps ? String(fps) : "", meta: meta.join(" · "), height };
     }
@@ -123,6 +123,10 @@ const TW2KDiagnose = (() => {
 
         const st = playback && playback.status;
         const stats = playback && playback.stats;
+        if (!st && playback && playback.hook && !stats) {
+            out.status = "Open a stream to see what's playing";
+            return out;
+        }
         if (!st) {
             out.status = "Reload the stream to use the relay";
             out.figure = figureFrom(stats, null, []);

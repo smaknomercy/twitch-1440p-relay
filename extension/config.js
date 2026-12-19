@@ -8,7 +8,8 @@
 //   relayKey — RELAY_KEY value
 // ============================================================
 
-const TW2K = {
+// var, not const: the bridge may be injected again into the same world.
+var TW2K = {
     // Split "https://x.workers.dev/?key=abc" into URL and key.
     splitUrl(raw) {
         const text = (raw || "").trim();
@@ -72,6 +73,22 @@ const TW2K = {
                 MS.isTypeSupported('video/mp4; codecs="hev1.1.6.L150.90"') ||
                 MS.isTypeSupported('video/mp4; codecs="hvc1.1.6.L150.90"')
             );
+        } catch {
+            return false;
+        }
+    },
+
+    // Put bridge.js back into a Twitch tab that lost it: Chrome doesn't
+    // re-inject content scripts into open tabs when the extension is turned
+    // on again or updated. Returns true if it injected.
+    async attachBridge(tabId) {
+        try {
+            await chrome.tabs.sendMessage(tabId, { action: "getPlayback" });
+            return false; // already there
+        } catch {}
+        try {
+            await chrome.scripting.executeScript({ target: { tabId }, files: ["config.js", "bridge.js"] });
+            return true;
         } catch {
             return false;
         }

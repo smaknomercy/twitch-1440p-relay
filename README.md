@@ -84,7 +84,7 @@ The setup page opens by itself.
 
 <img src="docs/images/setup.png" width="420" align="right" alt="Setup page: create a Cloudflare token, paste it, deploy the relay">
 
-1. Click **Create token in Cloudflare**. Cloudflare opens with the one permission the relay needs already selected. Set the expiry to 7 days, create the token and copy it.
+1. Click **Set up with Cloudflare**, then **Create token in Cloudflare**. Cloudflare opens with the one permission the relay needs already selected. If you have more than one Cloudflare account, pick the relay's account instead of *All accounts*. Set the expiry to 7 days, create the token and copy it.
 2. Paste it and click **Deploy relay**. Chrome asks to let the extension reach `api.cloudflare.com` and `workers.dev`: allow it.
 3. The page uploads the relay, makes a key, pins the relay to the US and checks where Twitch sees it.
 
@@ -110,7 +110,7 @@ Then choose **I already have a relay** on the setup page and enter the address a
 
 ## Using it
 
-<img src="docs/images/popup.png" width="300" align="right" alt="Popup: 1440p60 playing, HEVC, 9.9 Mbps, a drawing of the 1440p frame over the 1080p one, and the signal chain all green">
+<img src="docs/images/popup.png" width="300" align="right" alt="Popup: 1440p60 playing, HEVC, 9.0 Mbps, a small drawing of the 1080p frame inside the 1440p one, and the signal chain all green">
 
 The popup shows what is playing on the current tab and, when 1440p is missing, why:
 
@@ -145,6 +145,7 @@ You can also open `https://twitch-relay.<you>.workers.dev/?key=<YOUR_KEY>&channe
 - `storage`: relay address, key and on/off state.
 - `cookies`: read Twitch's `auth-token` cookie, to show whether you're signed in and to ask the relay for a 1440p token.
 - `https://www.twitch.tv/*`: run on Twitch pages.
+- `scripting`: reconnect to Twitch tabs that stayed open while the extension was turned off or updated, so you don't have to reload them.
 - Asked for only when you deploy from the setup page: `https://api.cloudflare.com/*` and `https://*.workers.dev/*`.
 
 ## Development

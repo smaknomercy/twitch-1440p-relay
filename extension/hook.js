@@ -125,9 +125,19 @@
     }
 
     // ---- Reporting to bridge.js ----
+    let lastStatus = null;
+    let sawVideoSinceStatus = false;
     function reportToExtension(status) {
+        lastStatus = status;
+        sawVideoSinceStatus = false;
         window.postMessage({ __tw2k: "status", status }, location.origin);
     }
+    // A bridge injected after the page loaded asks for the last status.
+    window.addEventListener("message", (e) => {
+        if (e.source === window && e.data && e.data.__tw2k === "resend" && lastStatus) {
+            window.postMessage({ __tw2k: "status", status: lastStatus }, location.origin);
+        }
+    });
 
     // Segment bytes from the last ~10 s, for the bitrate.
     const BYTES_WINDOW_MS = 10000;
@@ -215,12 +225,27 @@
     }
 
     let lastSample = null;
+    let noVideoTicks = 0;
+    const kbpsLog = [];
     function sampleStats() {
         const v = pickVideo();
         if (!v) {
             lastSample = null;
+            kbpsLog.length = 0;
+            noVideoTicks++;
+            // Tells the bridge that hook.js runs here, even with nothing playing.
+            window.postMessage({ __tw2k: "stats", stats: null }, location.origin);
+            // The stream was left (e.g. for Browse): the status no longer
+            // describes this tab. Waits for a video first, so a slow player
+            // start doesn't clear a fresh status.
+            if (lastStatus && sawVideoSinceStatus && noVideoTicks >= 2) {
+                lastStatus = null;
+                window.postMessage({ __tw2k: "cleared" }, location.origin);
+            }
             return;
         }
+        noVideoTicks = 0;
+        sawVideoSinceStatus = true;
         const now = performance.now();
         const q = typeof v.getVideoPlaybackQuality === "function" ? v.getVideoPlaybackQuality() : null;
         const total = q ? q.totalVideoFrames : 0;
@@ -234,15 +259,28 @@
             fps = dTotal > 0 ? dTotal / dt : 0;
             droppedPct = dTotal > 0 ? ((dropped - lastSample.dropped) / dTotal) * 100 : 0;
         }
-        lastSample = { t: now, total, dropped };
+        // Chrome counts the compressed video bytes handed to the decoder.
+        // That is the stream's video bitrate, whichever context fetched it.
+        const decoded = Number(v.webkitVideoDecodedByteCount) || 0;
+        let decodedKbps = 0;
+        if (lastSample && lastSample.video === v && decoded > lastSample.decoded && now > lastSample.t) {
+            decodedKbps = Math.round(((decoded - lastSample.decoded) * 8) / (now - lastSample.t));
+        }
+        lastSample = { t: now, total, dropped, decoded, video: v };
 
         let buffer = 0;
         try {
             if (v.buffered.length) buffer = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
         } catch {}
 
-        let bitrateKbps = 0;
-        if (bytesLog.length) {
+        // Smooth the decoder figure a little; segment bytes are the fallback.
+        if (v.paused) kbpsLog.length = 0;
+        if (decodedKbps > 0) {
+            kbpsLog.push(decodedKbps);
+            if (kbpsLog.length > 5) kbpsLog.shift();
+        }
+        let bitrateKbps = kbpsLog.length ? Math.round(kbpsLog.reduce((a, b) => a + b, 0) / kbpsLog.length) : 0;
+        if (!bitrateKbps && bytesLog.length) {
             const span = Math.max(2000, Math.min(BYTES_WINDOW_MS, now - bytesLog[0][0]));
             const bytes = bytesLog.reduce((sum, [, n]) => sum + n, 0);
             bitrateKbps = Math.round((bytes * 8) / span);

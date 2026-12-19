@@ -30,11 +30,12 @@ function makeBus() {
 }
 
 // Minimal page environment for hook.js
-function loadHook({ relay = RELAY, cookie = `x=1; auth-token=${TOKEN}`, relayHeaders = {}, videos = [] } = {}) {
+function loadHook({ relay = RELAY, cookie = `x=1; auth-token=${TOKEN}`, relayHeaders = {}, videos = [], clock = null } = {}) {
     const blobs = new Map();
     const created = [];
     const fetchCalls = [];
     const posted = [];
+    const pageListeners = [];
     const intervals = [];
     const BroadcastChannel = makeBus();
 
@@ -63,12 +64,13 @@ function loadHook({ relay = RELAY, cookie = `x=1; auth-token=${TOKEN}`, relayHea
         location: { href: "https://www.twitch.tv/somechannel", origin: "https://www.twitch.tv" },
         BroadcastChannel,
         postMessage: (data, origin) => posted.push({ data, origin }),
+        addEventListener: (type, fn) => type === "message" && pageListeners.push(fn),
         document: {
             cookie,
             documentElement: { dataset: relay ? { tw2kRelay: JSON.stringify(relay) } : {} },
             querySelectorAll: () => videos,
         },
-        performance,
+        performance: clock ? { now: () => clock.t } : performance,
         setInterval: (fn) => intervals.push(fn),
         XMLHttpRequest: class {
             open(method, url) {
@@ -89,7 +91,10 @@ function loadHook({ relay = RELAY, cookie = `x=1; auth-token=${TOKEN}`, relayHea
     page.window = page;
     vm.createContext(page);
     vm.runInContext(HOOK_SRC, page);
-    return { page, blobs, created, fetchCalls, posted, BroadcastChannel, relayHeaders, tick };
+    // Inside the vm, `window` is the context's global, not the outer object.
+    const innerWindow = vm.runInContext("window", page);
+    const pageMessage = (data) => pageListeners.forEach((fn) => fn({ source: innerWindow, data }));
+    return { page, blobs, created, fetchCalls, posted, BroadcastChannel, relayHeaders, tick, pageMessage };
 }
 
 // Run the code that hook.js generated for a worker in a fake worker scope
@@ -273,6 +278,31 @@ test("counts segment bytes from the worker and posts playback stats", async () =
     assert.ok(stats.bitrateKbps > 0, "bitrate from segment bytes");
 });
 
+test("bitrate comes from the decoder byte count when Chrome has it", async () => {
+    let decoded = 0;
+    let frames = 0;
+    const video = {
+        videoWidth: 2560,
+        videoHeight: 1440,
+        paused: false,
+        currentTime: 10,
+        buffered: { length: 1, end: () => 11 },
+        getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+        getVideoPlaybackQuality: () => ({ totalVideoFrames: (frames += 120), droppedVideoFrames: 0 }),
+        get webkitVideoDecodedByteCount() {
+            return (decoded += 2_500_000); // 2.5 MB per 2 s tick = 10 Mbps
+        },
+    };
+    const clock = { t: 1000 };
+    const env = loadHook({ videos: [video], clock });
+    for (let i = 0; i < 3; i++) {
+        env.tick();
+        clock.t += 2000;
+    }
+    const stats = env.posted.filter((p) => p.data.__tw2k === "stats").at(-1).data.stats;
+    assert.ok(Math.abs(stats.bitrateKbps - 10000) < 500, `got ${stats.bitrateKbps}`);
+});
+
 test("falls back to ?key= once for a relay before 4.0", async () => {
     const env = loadHook();
     new env.page.Worker("https://assets.twitch.tv/assets/player-worker.js");
@@ -293,4 +323,52 @@ test("falls back to ?key= once for a relay before 4.0", async () => {
     assert.equal(r.status, 200);
     assert.equal(calls.length, 2);
     assert.ok(calls[1].startsWith(RELAY.url + "?key="));
+});
+
+test("resends the last status to a bridge that was injected later", async () => {
+    const env = loadHook({ relayHeaders: { "X-TW2K-MaxRes": "QUAD_HD", "X-TW2K-Height": "1440" } });
+    env.pageMessage({ __tw2k: "resend" });
+    assert.equal(env.posted.filter((p) => p.data.__tw2k === "status").length, 0, "nothing to resend yet");
+
+    await env.page.fetch("https://usher.ttvnw.net/api/channel/hls/somechannel.m3u8?sig=1");
+    const before = env.posted.filter((p) => p.data.__tw2k === "status").length;
+    env.pageMessage({ __tw2k: "resend" });
+    const statuses = env.posted.filter((p) => p.data.__tw2k === "status");
+    assert.equal(statuses.length, before + 1);
+    assert.equal(statuses.at(-1).data.status.height, 1440);
+});
+
+test("leaving the stream clears the status after the video is gone", async () => {
+    let frames = 0;
+    const video = {
+        videoWidth: 2560, videoHeight: 1440, paused: false, currentTime: 0,
+        buffered: { length: 0 },
+        getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+        getVideoPlaybackQuality: () => ({ totalVideoFrames: (frames += 120), droppedVideoFrames: 0 }),
+    };
+    const videos = [];
+    const env = loadHook({ videos, relayHeaders: { "X-TW2K-MaxRes": "QUAD_HD", "X-TW2K-Height": "1440" } });
+    await env.page.fetch("https://usher.ttvnw.net/api/channel/hls/somechannel.m3u8?sig=1");
+    const cleared = () => env.posted.filter((p) => p.data.__tw2k === "cleared").length;
+
+    // Player still starting: no video yet, the fresh status stays.
+    env.tick();
+    env.tick();
+    env.tick();
+    assert.equal(cleared(), 0);
+
+    videos.push(video);
+    env.tick();
+    videos.length = 0; // went to Browse
+    env.tick();
+    assert.equal(cleared(), 0, "one tick without video is not enough");
+    env.tick();
+    assert.equal(cleared(), 1);
+    env.tick();
+    assert.equal(cleared(), 1, "only once");
+
+    // A bridge injected now gets nothing stale.
+    const before = env.posted.filter((p) => p.data.__tw2k === "status").length;
+    env.pageMessage({ __tw2k: "resend" });
+    assert.equal(env.posted.filter((p) => p.data.__tw2k === "status").length, before);
 });

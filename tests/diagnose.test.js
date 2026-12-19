@@ -86,3 +86,13 @@ test("playing the HEVC variant counts as HEVC support, whatever MediaSource says
     assert.equal(d.status, "Relay active on this stream");
     assert.equal(d.chain.HEVC, "ok");
 });
+
+test("Twitch page without a stream → asks to open one, not to reload", () => {
+    const d = diagnose({ ...base, playback: { status: null, stats: null, hook: true } });
+    assert.equal(d.status, "Open a stream to see what's playing");
+});
+
+test("tab without hook.js (opened before install) → reload", () => {
+    const d = diagnose({ ...base, playback: { status: null, stats: null, hook: false } });
+    assert.equal(d.status, "Reload the stream to use the relay");
+});

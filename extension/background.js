@@ -17,6 +17,17 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 });
 chrome.runtime.onStartup.addListener(refreshBadge);
 
+// Twitch tabs that were open while the extension was off or being updated
+// have no bridge.js; hook.js keeps working in them, so reattach the bridge.
+async function attachOpenTabs() {
+    try {
+        const tabs = await chrome.tabs.query({ url: "https://www.twitch.tv/*" });
+        await Promise.all(tabs.map((t) => TW2K.attachBridge(t.id)));
+    } catch {}
+}
+chrome.runtime.onInstalled.addListener(attachOpenTabs);
+attachOpenTabs();
+
 async function refreshBadge() {
     const { enabled, relayUrl } = await TW2K.load();
     chrome.action.setBadgeText({ text: enabled && relayUrl ? "" : relayUrl ? "OFF" : "SET" });
@@ -38,8 +49,19 @@ function heightBadge(h) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
-    if (msg?.action !== "status" || !sender.tab?.id) return;
+    if (!sender.tab?.id) return;
     const tabId = sender.tab.id;
+
+    // The tab left the stream: back to the extension-wide badge.
+    if (msg?.action === "cleared") {
+        TW2K.load().then(({ enabled, relayUrl }) => {
+            chrome.action.setBadgeText({ tabId, text: enabled && relayUrl ? "" : relayUrl ? "OFF" : "SET" });
+            chrome.action.setBadgeBackgroundColor({ tabId, color: "#3a3a3e" });
+            chrome.action.setTitle({ tabId, title: "Twitch 1440p Relay" });
+        });
+        return;
+    }
+    if (msg?.action !== "status") return;
 
     let text, color, title;
     if (!msg.ok) {

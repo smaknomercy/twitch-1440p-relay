@@ -10,6 +10,8 @@ Update both the extension and the relay. The popup offers the relay update; unti
 - Relay updates from the popup, in place, keeping the address and key.
 - The relay key travels in the request body, not the URL, so it stays out of Cloudflare's request logs.
 - Relay 4.0.0: key in the body or an X-Relay-Key header, playlist variants and its version in response headers.
+- The toolbar badge resets when you leave the stream (for example, for Browse). Twitch's mini player keeps it, since the stream is still playing.
+- Twitch tabs that stayed open while the extension was turned off or updated reconnect by themselves; no reload needed.
 - Nightly check against live Twitch that opens an issue when something breaks.
 - New look, reworked with the unslop method.
 

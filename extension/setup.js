@@ -30,7 +30,8 @@ function show(step) {
         $(id).hidden = id !== step;
     }
     const n = { "step-intro": 1, "step-deploy": 2, "step-manual": 2, "step-done": 3 }[step];
-    $("step-label").textContent = mode === "update" ? "Update" : `Step ${n} of 3`;
+    $("step-label").textContent =
+        mode === "update" ? "Update" : mode === "manual" ? "Change relay" : `Step ${n} of 3`;
     window.scrollTo(0, 0);
     const h1 = document.querySelector(`#${step} h1`);
     if (h1) {
@@ -165,7 +166,7 @@ async function onDeploy() {
             log: logStep,
         });
 
-        await chrome.storage.local.set({ relayUrl: res.relayUrl, relayKey: res.relayKey, enabled: true });
+        await chrome.storage.local.set({ relayUrl: res.relayUrl, relayKey: res.relayKey, enabled: true, relayLegacy: false });
         $("token").value = "";
         await renderDone({ egressCountry: res.egressCountry, live: res.live, version: res.version });
     } catch (err) {
@@ -263,11 +264,14 @@ async function init() {
         if (parsed) $("worker-name").value = parsed.scriptName;
         $("deploy-title").textContent = "Update your relay";
         $("deploy-lead").textContent =
-            `This extension needs relay ${TW2K.RELAY_VERSION}. Paste a Cloudflare token and the relay is replaced in place: same address, same key.`;
+            `Paste a Cloudflare token and the relay is redeployed in place as version ${TW2K.RELAY_VERSION}: same address, same key.`;
         $("back-intro").hidden = true;
         show("step-deploy");
     } else if (mode === "manual") {
+        // Prefill the current relay, so changing just the URL or the key is one edit.
         $("manual-url").value = current.relayUrl || "";
+        $("manual-key").value = current.relayKey || "";
+        $("manual-back").hidden = true;
         show("step-manual");
     } else {
         show("step-intro");

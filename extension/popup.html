@@ -38,15 +38,16 @@
 
     <div class="hero">
       <div class="status"><span class="dot" id="status-dot"></span><span id="status-text">Checking…</span></div>
-      <div id="figure" hidden>
-        <h1 class="figure"><span id="figure-main"></span><span class="figure-rest" id="figure-rest"></span></h1>
-        <p class="mono muted" id="figure-meta"></p>
+      <div class="figure-block" id="figure" hidden>
+        <div class="hero-row">
+          <h1 class="figure"><span id="figure-main"></span><span class="figure-rest" id="figure-rest"></span></h1>
+          <div class="frames" id="frames" role="img" aria-label="1440p frame compared with a 1080p frame: 78% more pixels" hidden>
+            <div class="frame-1080"><span class="mono muted">1080p</span></div>
+            <span class="frame-label mono">+78%</span>
+          </div>
+        </div>
+        <p class="mono muted small" id="figure-meta"></p>
       </div>
-    </div>
-
-    <div class="frames" id="frames" role="img" aria-label="1440p frame compared with a 1080p frame: 78% more pixels" hidden>
-      <div class="frame-1080"><span class="mono muted">1080p</span></div>
-      <span class="frame-label mono">1440p · +78% pixels</span>
     </div>
 
     <div class="card fix" id="fix" hidden>

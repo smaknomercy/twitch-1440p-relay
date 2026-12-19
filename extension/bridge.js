@@ -6,7 +6,17 @@
 // - Forwards playback status from hook.js to the background
 //   (toolbar badge).
 // - Keeps the latest status and stats so the popup can ask for them.
+//
+// Chrome doesn't put content scripts back into open tabs when the
+// extension is turned on again or updated, so the popup and the
+// background inject this file again (see TW2K.attachBridge). hook.js
+// stays in the page the whole time and resends its last status.
 // ============================================================
+
+(function () {
+// Injected twice into the same isolated world: keep the first copy.
+if (globalThis.__tw2kBridge) return;
+globalThis.__tw2kBridge = true;
 
 TW2K.load().then(({ enabled, relayUrl, relayKey, relayLegacy }) => {
     const root = document.documentElement;
@@ -26,6 +36,7 @@ TW2K.load().then(({ enabled, relayUrl, relayKey, relayLegacy }) => {
 let latestStatus = null;
 let latestStats = null;
 let latestStatsAt = 0;
+let hookSeen = false; // hook.js runs in this page (it was there at page load)
 
 function extensionAlive() {
     return !!(globalThis.chrome && chrome.runtime && chrome.runtime.id);
@@ -66,7 +77,7 @@ function cleanStats(s) {
 function onPageMessage(e) {
     if (e.source !== window || !e.data) return;
     const kind = e.data.__tw2k;
-    if (kind !== "status" && kind !== "stats") return;
+    if (kind !== "status" && kind !== "stats" && kind !== "cleared") return;
 
     // The extension was turned off or reloaded while this page stayed open:
     // this script has lost its connection to it, so stop listening.
@@ -75,14 +86,23 @@ function onPageMessage(e) {
         return;
     }
 
+    hookSeen = true;
+
     if (kind === "stats") {
-        latestStats = cleanStats(e.data.stats);
+        latestStats = e.data.stats ? cleanStats(e.data.stats) : null;
         latestStatsAt = Date.now();
         return;
     }
 
-    latestStatus = cleanStatus(e.data.status);
     try {
+        if (kind === "cleared") {
+            // The tab left the stream: drop the status and reset the badge.
+            latestStatus = null;
+            chrome.runtime.sendMessage({ action: "cleared" }).catch(() => {});
+            return;
+        }
+
+        latestStatus = cleanStatus(e.data.status);
         // Remember an old relay, so the popup offers the update.
         if (latestStatus.legacyKey) chrome.storage.local.set({ relayLegacy: true }).catch(() => {});
         chrome.runtime.sendMessage({ action: "status", ...latestStatus }).catch(() => {});
@@ -99,6 +119,11 @@ if (extensionAlive()) {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!msg || msg.action !== "getPlayback") return;
         const fresh = Date.now() - latestStatsAt < 6000;
-        sendResponse({ status: latestStatus, stats: fresh ? latestStats : null });
+        sendResponse({ status: latestStatus, stats: fresh ? latestStats : null, hook: hookSeen });
     });
 }
+
+// If hook.js is already running in this page (we were injected later),
+// ask it for the status it reported before we were here.
+window.postMessage({ __tw2k: "resend" }, location.origin);
+})();

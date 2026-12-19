@@ -117,10 +117,19 @@ async function loadPlayback() {
         state.playback = null;
         return;
     }
+    const ask = async () => (await chrome.tabs.sendMessage(state.tab.id, { action: "getPlayback" })) || null;
     try {
-        state.playback = (await chrome.tabs.sendMessage(state.tab.id, { action: "getPlayback" })) || null;
+        state.playback = await ask();
     } catch {
-        state.playback = null; // page opened before the extension, or not a player page
+        state.playback = null;
+        // The tab stayed open while the extension was off or updated: put the
+        // bridge back, give hook.js a moment to resend its status, ask again.
+        if (await TW2K.attachBridge(state.tab.id)) {
+            await new Promise((r) => setTimeout(r, 300));
+            try {
+                state.playback = await ask();
+            } catch {}
+        }
     }
 }
 

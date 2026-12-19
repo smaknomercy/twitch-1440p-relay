@@ -49,3 +49,19 @@ h1 { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 500; letter-spa
 .error { margin: 0; color: #ff8a8d; font-size: 14px; line-height: 20px; }
 
 .actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding-top: 4px; }
+
+/* Disclosure marker (display:flex on summary hides the native one) */
+.risks summary, .advanced summary { gap: 8px; list-style: none; }
+.risks summary::-webkit-details-marker, .advanced summary::-webkit-details-marker { display: none; }
+.risks summary::before, .advanced summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+  flex-shrink: 0;
+}
+.risks[open] summary::before, .advanced[open] summary::before { transform: rotate(45deg); }
+@media (prefers-reduced-motion: reduce) { .risks summary::before, .advanced summary::before { transition: none; } }
