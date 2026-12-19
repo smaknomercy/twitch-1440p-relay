@@ -2,20 +2,36 @@
   "manifest_version": 3,
   "name": "Twitch 1440p Relay",
   "homepage_url": "https://github.com/smaknomercy/twitch-1440p-relay",
-  "version": "3.2.1",
-  "description": "Unlock 1440p on Twitch: fetches the playback token and master playlist through your own Cloudflare Worker relay.",
-  "permissions": ["storage", "cookies"],
-  "host_permissions": ["https://www.twitch.tv/*"],
-  "background": { "service_worker": "background.js" },
+  "version": "4.0.0",
+  "description": "Watch Twitch in 1440p from regions where it's capped at 1080p, through a relay on your own Cloudflare account.",
+  "permissions": [
+    "storage",
+    "cookies"
+  ],
+  "host_permissions": [
+    "https://www.twitch.tv/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
-      "matches": ["https://www.twitch.tv/*"],
-      "js": ["config.js", "bridge.js"],
+      "matches": [
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "config.js",
+        "bridge.js"
+      ],
       "run_at": "document_start"
     },
     {
-      "matches": ["https://www.twitch.tv/*"],
-      "js": ["hook.js"],
+      "matches": [
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "hook.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     }
@@ -34,5 +50,9 @@
     "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
-  }
+  },
+  "optional_host_permissions": [
+    "https://api.cloudflare.com/*",
+    "https://*.workers.dev/*"
+  ]
 }

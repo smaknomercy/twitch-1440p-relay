@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 const SRC = readFileSync(new URL("../extension/config.js", import.meta.url), "utf8");
 
-function loadConfig(stored = {}) {
+function loadConfig(stored = {}, fetchImpl) {
     const data = { ...stored };
     const chrome = {
         storage: {
@@ -22,7 +22,7 @@ function loadConfig(stored = {}) {
             },
         },
     };
-    const ctx = vm.createContext({ chrome, URL });
+    const ctx = vm.createContext({ chrome, URL, fetch: fetchImpl });
     vm.runInContext(SRC + "\nthis.TW2K = TW2K;", ctx);
     return { TW2K: ctx.TW2K, data };
 }
@@ -53,4 +53,37 @@ test("migrates the old single proxyUrl setting", async () => {
     assert.equal(cfg.relayUrl, "https://twitch-relay.me.workers.dev/");
     assert.equal(cfg.relayKey, "abc123");
     assert.equal("proxyUrl" in data, false);
+});
+
+test("callRelay sends the key in the body, never in the URL", async () => {
+    const calls = [];
+    const { TW2K, data } = loadConfig({}, async (url, opts) => {
+        calls.push({ url, body: JSON.parse(opts.body) });
+        return { ok: true, status: 200 };
+    });
+    await TW2K.callRelay("https://r.example.workers.dev/", "k".repeat(20), { type: "check" });
+    assert.equal(calls.length, 1);
+    assert.ok(!calls[0].url.includes("key="));
+    assert.equal(calls[0].body.key, "k".repeat(20));
+    assert.equal(data.relayLegacy, false);
+});
+
+test("callRelay falls back to ?key= for relays before 4.0 and remembers it", async () => {
+    const calls = [];
+    const { TW2K, data } = loadConfig({}, async (url) => {
+        calls.push(url);
+        return url.includes("key=") ? { ok: true, status: 200 } : { ok: false, status: 403 };
+    });
+    const r = await TW2K.callRelay("https://r.example.workers.dev/", "k".repeat(20), { type: "check" });
+    assert.equal(r.status, 200);
+    assert.equal(calls.length, 2);
+    assert.equal(data.relayLegacy, true);
+});
+
+test("compareVersions orders dotted versions", () => {
+    const { TW2K } = loadConfig();
+    assert.equal(TW2K.compareVersions("3.2.0", "4.0.0"), -1);
+    assert.equal(TW2K.compareVersions("4.0.0", "4.0.0"), 0);
+    assert.equal(TW2K.compareVersions("4.0.1", "4.0.0"), 1);
+    assert.equal(TW2K.compareVersions("", "4.0.0"), -1);
 });

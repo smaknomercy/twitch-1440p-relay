@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "for f in extension/*.js relay/*.js; do node --check \"$f\" || exit 1; done"
+    "check": "for f in extension/*.js relay/*.js; do node --check \"$f\" || exit 1; done",
+    "sync-relay": "node scripts/sync-relay.mjs"
   },
   "engines": {
     "node": ">=20"

@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up · Twitch 1440p Relay</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<main class="setup">
+  <header class="header">
+    <div class="brand">
+      <svg aria-hidden="true" width="20" height="16" viewBox="0 0 20 16" fill="none"><rect x="0.75" y="0.75" width="18.5" height="14.5" rx="2" stroke="#6ea8fe" stroke-width="1.5"/><rect x="4" y="4" width="9" height="7" rx="1" fill="#6ea8fe"/></svg>
+      Twitch 1440p Relay
+    </div>
+    <span class="muted step-label" id="step-label"></span>
+  </header>
+
+  <!-- 1 · Intro -->
+  <section id="step-intro" class="step">
+    <h1>Set up your relay</h1>
+    <p class="lead">Twitch decides the maximum quality from where you watch. This extension asks Twitch for the stream through a small relay that runs on your own free Cloudflare account, in the US. The video itself still comes to you directly.</p>
+
+    <div class="card chain">
+      <div class="chain-head"><span class="title">Signal chain</span><span class="note" id="intro-chain-note">Checking this browser…</span></div>
+      <ul class="chain-links" id="intro-chain"></ul>
+    </div>
+
+    <ul class="needs">
+      <li><span class="dot" id="need-cf"></span><span><b>A free Cloudflare account.</b> <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">Sign up</a> if you don't have one.</span></li>
+      <li><span class="dot" id="need-login"></span><span id="need-login-text"><b>Signed in to Twitch</b> in this browser. Twitch gives 1440p only to signed-in viewers.</span></li>
+      <li><span class="dot" id="need-hevc"></span><span id="need-hevc-text"><b>HEVC playback.</b> Twitch sends 1440p in HEVC.</span></li>
+    </ul>
+
+    <details class="card risks">
+      <summary>What this involves</summary>
+      <ul>
+        <li>The relay receives your Twitch session to request a 1440p stream for you. It runs on your Cloudflare account only and keeps nothing.</li>
+        <li>Setup uses a Cloudflare token once, to upload the relay. The extension doesn't store it.</li>
+        <li>Twitch sees stream requests from a US address while you watch from elsewhere. This may go against Twitch's terms.</li>
+      </ul>
+    </details>
+
+    <div class="actions">
+      <button class="btn btn-primary" id="start-deploy">Set up with Cloudflare</button>
+      <button class="link-btn" id="start-manual">I already have a relay</button>
+    </div>
+  </section>
+
+  <!-- 2 · Deploy -->
+  <section id="step-deploy" class="step" hidden>
+    <h1 id="deploy-title">Connect Cloudflare</h1>
+    <p class="lead" id="deploy-lead">Create a token with one permission, paste it here, and the extension uploads the relay, makes a key and pins the relay to the US.</p>
+
+    <ol class="numbered">
+      <li>
+        <div class="numbered-text"><b>Create a token.</b> Cloudflare opens with <span class="mono-inline">Workers Scripts: Edit</span> already selected. Set the expiry to 7 days, create it and copy it.</div>
+        <a class="btn btn-secondary" id="token-link" href="#" target="_blank" rel="noreferrer">Create token in Cloudflare
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+        </a>
+      </li>
+      <li>
+        <div class="field">
+          <label for="token"><b>Paste it</b></label>
+          <input class="input" id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Cloudflare API token">
+          <span class="muted small">Used once to deploy, never saved</span>
+        </div>
+      </li>
+    </ol>
+
+    <details class="advanced">
+      <summary>Advanced</summary>
+      <div class="field">
+        <label for="worker-name">Worker name</label>
+        <input class="input" id="worker-name" value="twitch-relay" spellcheck="false">
+        <span class="muted small">Lowercase letters, digits and dashes. Deploying over an existing Worker with this name replaces it.</span>
+      </div>
+      <div class="field" id="account-field" hidden>
+        <label for="account">Cloudflare account</label>
+        <select class="input" id="account"></select>
+      </div>
+    </details>
+
+    <ul class="progress card" id="progress" hidden></ul>
+    <p class="error" id="deploy-error" role="alert" hidden></p>
+
+    <div class="actions">
+      <button class="btn btn-primary" id="deploy">Deploy relay</button>
+      <button class="link-btn" id="back-intro">Back</button>
+    </div>
+  </section>
+
+  <!-- 2b · Manual -->
+  <section id="step-manual" class="step" hidden>
+    <h1>Use an existing relay</h1>
+    <p class="lead">For a relay you deployed yourself, for example with Wrangler. The <a href="https://github.com/smaknomercy/twitch-1440p-relay#setup" target="_blank" rel="noreferrer">README</a> shows how.</p>
+    <div class="field">
+      <label for="manual-url">Relay URL</label>
+      <input class="input" id="manual-url" type="url" spellcheck="false" placeholder="https://twitch-relay.you.workers.dev">
+    </div>
+    <div class="field">
+      <label for="manual-key">Relay key</label>
+      <input class="input" id="manual-key" type="password" autocomplete="off" spellcheck="false" placeholder="RELAY_KEY">
+    </div>
+    <p class="error" id="manual-error" role="alert" hidden></p>
+    <div class="actions">
+      <button class="btn btn-primary" id="manual-save">Check and save</button>
+      <button class="link-btn" id="manual-back">Back</button>
+    </div>
+  </section>
+
+  <!-- 3 · Done -->
+  <section id="step-done" class="step" hidden>
+    <h1 id="done-title">Relay ready</h1>
+    <p class="lead" id="done-lead">Open a stream that broadcasts in 1440p and pick 1440p in the player's quality menu.</p>
+    <div class="card chain">
+      <div class="chain-head"><span class="title">Signal chain</span><span class="note" id="done-chain-note"></span></div>
+      <ul class="chain-links" id="done-chain"></ul>
+    </div>
+    <p class="hint" id="done-hint" hidden></p>
+    <p class="muted small" id="done-token-note">You can delete the Cloudflare token now: <a href="https://dash.cloudflare.com/profile/api-tokens" target="_blank" rel="noreferrer">API Tokens</a>.</p>
+    <div class="actions">
+      <a class="btn btn-primary" href="https://www.twitch.tv/directory" target="_blank" rel="noreferrer">Open Twitch</a>
+    </div>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="ui.js"></script>
+<script src="deploy.js"></script>
+<script src="setup.js"></script>
+</body>
+</html>

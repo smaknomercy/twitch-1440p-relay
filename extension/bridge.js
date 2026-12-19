@@ -8,11 +8,13 @@
 // - Keeps the latest status and stats so the popup can ask for them.
 // ============================================================
 
-TW2K.load().then(({ enabled, relayUrl, relayKey }) => {
+TW2K.load().then(({ enabled, relayUrl, relayKey, relayLegacy }) => {
     const root = document.documentElement;
     if (enabled && relayUrl && relayKey) {
         try {
-            root.dataset.tw2kRelay = JSON.stringify({ url: TW2K.buildUrl(relayUrl), key: relayKey });
+            // A relay before 4.0 reads the key only from the URL.
+            const url = relayLegacy ? TW2K.buildUrl(relayUrl, relayKey) : TW2K.buildUrl(relayUrl);
+            root.dataset.tw2kRelay = JSON.stringify({ url, key: relayKey });
             return;
         } catch {
             // invalid URL in settings — treat as disabled

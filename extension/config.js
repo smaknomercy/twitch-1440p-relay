@@ -48,12 +48,19 @@ const TW2K = {
     },
 
     // POST to the relay with the key in the body (never in the URL).
+    // Relays before 4.0 only read ?key=: if the body key is refused, try
+    // that once and remember it (relayLegacy), so the popup can offer an
+    // update and the player keeps working meanwhile.
     async callRelay(relayUrl, relayKey, payload) {
-        return fetch(TW2K.buildUrl(relayUrl), {
-            method: "POST",
-            cache: "no-store",
-            body: JSON.stringify({ ...payload, key: relayKey }),
-        });
+        const body = JSON.stringify({ ...payload, key: relayKey });
+        const r = await fetch(TW2K.buildUrl(relayUrl), { method: "POST", cache: "no-store", body });
+        if (r.status !== 403) {
+            if (r.ok) await chrome.storage.local.set({ relayLegacy: false });
+            return r;
+        }
+        const legacy = await fetch(TW2K.buildUrl(relayUrl, relayKey), { method: "POST", cache: "no-store", body });
+        if (legacy.ok) await chrome.storage.local.set({ relayLegacy: true });
+        return legacy.ok ? legacy : r;
     },
 
     // Can this browser decode the HEVC Twitch uses for 1440p?
@@ -71,7 +78,7 @@ const TW2K = {
     },
 
     async load() {
-        const d = await chrome.storage.local.get(["enabled", "relayUrl", "relayKey", "proxyUrl"]);
+        const d = await chrome.storage.local.get(["enabled", "relayUrl", "relayKey", "proxyUrl", "relayLegacy"]);
 
         // Migrate v3.1 settings: a single proxyUrl with ?key= in it.
         if (d.proxyUrl && !d.relayUrl) {
@@ -86,6 +93,7 @@ const TW2K = {
             enabled: !!d.enabled,
             relayUrl: d.relayUrl || "",
             relayKey: d.relayKey || "",
+            relayLegacy: !!d.relayLegacy,
         };
     },
 };
