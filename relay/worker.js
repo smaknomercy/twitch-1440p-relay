@@ -7,19 +7,23 @@
 // swaps token + sig in the usher URL, and returns the playlist.
 // Video segments still go directly from Twitch to the viewer.
 //
-// Endpoints (all require ?key=<RELAY_KEY>):
-//   GET  /?channel=<login> | /?vod=<id>   diagnostics (anonymous token)
-//   POST {type:"usher", url, auth?}       master playlist with a new token
-//   POST {type:"check", channel?, auth?}  diagnostics with the viewer's login
+// Every request needs the RELAY_KEY secret: in the JSON body ("key"),
+// in an X-Relay-Key header, or (for opening the status page in a
+// browser, and for extensions before 4.0) as ?key=.
+//
+// Endpoints:
+//   GET  /?key=…&channel=<login> | &vod=<id>   diagnostics (anonymous token)
+//   POST {type:"usher", key, url, auth?}       master playlist with a new token
+//   POST {type:"check", key, channel?, auth?}  diagnostics with the viewer's login
 //
 // Security:
-//   - requires ?key=<RELAY_KEY> (Worker secret), fails closed if unset
+//   - requires the RELAY_KEY secret, fails closed if unset or weak
 //   - only https://usher.ttvnw.net URLs are accepted
 //   - the viewer's Twitch OAuth token (needed for 1440p) is forwarded
 //     to Twitch GQL only; it is never logged or stored
 // ============================================================
 
-const VERSION = "3.2.0";
+const VERSION = "4.0.0";
 const TWITCH_GQL = "https://gql.twitch.tv/gql";
 const USHER_HOST = "usher.ttvnw.net";
 const CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
@@ -40,8 +44,9 @@ function corsHeaders(request) {
     return {
         ...(allowed ? { "Access-Control-Allow-Origin": origin } : {}),
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type",
-        "Access-Control-Expose-Headers": "X-TW2K-MaxRes, X-TW2K-Reasons, X-TW2K-Height, X-TW2K-Colo",
+        "Access-Control-Allow-Headers": "Content-Type, X-Relay-Key",
+        "Access-Control-Expose-Headers": "X-TW2K-MaxRes, X-TW2K-Reasons, X-TW2K-Height, X-TW2K-Variants, X-TW2K-Colo, X-TW2K-Version",
+        "Access-Control-Max-Age": "86400",
         Vary: "Origin",
     };
 }
@@ -61,10 +66,19 @@ function hasUsableKey(env) {
     return k.length >= MIN_KEY_LENGTH && !/paste|example|change.?me/i.test(k);
 }
 
-function isAuthorized(request, env) {
+// The key may come in the body (preferred: never logged with the URL),
+// a header, or the query string (status page, extensions before 4.0).
+function providedKey(request, payload) {
+    if (payload && typeof payload.key === "string") return payload.key;
+    const header = request.headers.get("X-Relay-Key");
+    if (header) return header;
+    return new URL(request.url).searchParams.get("key") || "";
+}
+
+function isAuthorized(request, env, payload) {
     const expected = env.RELAY_KEY;
     if (!hasUsableKey(env)) return false; // fail closed
-    const provided = new URL(request.url).searchParams.get("key") || "";
+    const provided = providedKey(request, payload);
     if (provided.length !== expected.length) return false;
     let diff = 0;
     for (let i = 0; i < expected.length; i++) {
@@ -175,6 +189,23 @@ function maxPlaylistHeight(m3u8) {
     return max;
 }
 
+// Variants of an HLS master playlist as "height:fps:codec" items joined
+// by commas, e.g. "1440:60:hev1,1080:60:avc1". The extension uses it to
+// name the codec of what is playing.
+function playlistVariants(m3u8) {
+    const out = [];
+    for (const line of m3u8.split("\n")) {
+        if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+        const res = line.match(/RESOLUTION=\d+x(\d+)/);
+        if (!res) continue;
+        const fps = line.match(/FRAME-RATE=([\d.]+)/);
+        const codecs = line.match(/CODECS="([^"]+)"/);
+        const video = codecs ? codecs[1].split(",").map((c) => c.trim()).find((c) => !c.startsWith("mp4a")) || "" : "";
+        out.push(`${res[1]}:${fps ? Math.round(Number(fps[1])) : ""}:${video.split(".")[0]}`);
+    }
+    return out.join(",");
+}
+
 async function handleUsher(request, payload) {
     const parsed = parseUsherUrl(payload.url);
     if (!parsed || (!parsed.login && !parsed.vodId)) {
@@ -200,6 +231,8 @@ async function handleUsher(request, payload) {
             "X-TW2K-MaxRes": info.maximum_resolution,
             "X-TW2K-Reasons": JSON.stringify(info.maximum_resolution_reasons),
             "X-TW2K-Height": String(maxPlaylistHeight(playlist)),
+            "X-TW2K-Variants": playlistVariants(playlist),
+            "X-TW2K-Version": VERSION,
             "X-TW2K-Colo": request.cf?.colo || "",
             ...corsHeaders(request),
         },
@@ -220,7 +253,19 @@ export default {
             );
         }
 
-        if (!isAuthorized(request, env)) {
+        let payload = null;
+        if (request.method === "POST") {
+            try {
+                payload = await request.json();
+            } catch {
+                return json(request, { error: "Invalid JSON" }, 400);
+            }
+            if (!payload || typeof payload !== "object") {
+                return json(request, { error: "Invalid JSON" }, 400);
+            }
+        }
+
+        if (!isAuthorized(request, env, payload)) {
             return json(request, { error: "Forbidden" }, 403);
         }
 
@@ -237,13 +282,6 @@ export default {
 
         if (request.method !== "POST") {
             return json(request, { error: "Method not allowed" }, 405);
-        }
-
-        let payload;
-        try {
-            payload = await request.json();
-        } catch {
-            return json(request, { error: "Invalid JSON" }, 400);
         }
 
         try {

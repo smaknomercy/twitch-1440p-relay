@@ -197,3 +197,44 @@ test("reports the highest resolution in the playlist", async () => {
     assert.equal(r.headers.get("X-TW2K-Height"), "1440");
     assert.equal(await r.text(), PLAYLIST);
 });
+
+// ---- 4.0: key outside the URL, variants ----
+
+const NO_KEY_URL = "https://relay.example.workers.dev/";
+
+test("accepts the key in the JSON body", async () => {
+    const r = await relay.fetch(post({ type: "usher", url: USHER, key: KEY }, NO_KEY_URL), ENV);
+    assert.equal(r.status, 200);
+});
+
+test("accepts the key in the X-Relay-Key header", async () => {
+    const req = new Request(NO_KEY_URL, {
+        method: "POST",
+        headers: { "X-Relay-Key": KEY },
+        body: JSON.stringify({ type: "usher", url: USHER }),
+    });
+    const r = await relay.fetch(req, ENV);
+    assert.equal(r.status, 200);
+});
+
+test("a wrong key in the body is refused even with a right one in the URL", async () => {
+    const r = await relay.fetch(post({ type: "usher", url: USHER, key: "wrong-key-1234567890" }), ENV);
+    assert.equal(r.status, 403);
+});
+
+test("non-object JSON is rejected", async () => {
+    const r = await relay.fetch(new Request(BASE, { method: "POST", body: "null" }), ENV);
+    assert.equal(r.status, 400);
+});
+
+test("reports playlist variants and its version", async () => {
+    const r = await relay.fetch(post({ type: "usher", url: USHER, key: KEY }, NO_KEY_URL), ENV);
+    assert.equal(r.headers.get("X-TW2K-Variants"), "1440::hev1,1080::avc1");
+    assert.equal(r.headers.get("X-TW2K-Version"), "4.0.0");
+});
+
+test("preflight allows the X-Relay-Key header and is cached", async () => {
+    const r = await relay.fetch(new Request(NO_KEY_URL, { method: "OPTIONS", headers: { Origin: "https://www.twitch.tv" } }), ENV);
+    assert.match(r.headers.get("Access-Control-Allow-Headers"), /X-Relay-Key/);
+    assert.equal(r.headers.get("Access-Control-Max-Age"), "86400");
+});
