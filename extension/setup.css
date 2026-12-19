@@ -4,6 +4,7 @@
 .step { display: flex; flex-direction: column; gap: 20px; padding-top: 24px; }
 .step-label { font-size: 13px; }
 
+h1:focus { outline: none; }
 h1 { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 500; letter-spacing: -0.01em; }
 .lead { margin: 0; font-size: 15px; line-height: 24px; color: var(--t2); max-width: 36rem; }
 .small { font-size: 12px; line-height: 16px; }

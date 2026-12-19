@@ -1,0 +1,209 @@
+// ============================================================
+// Twitch 1440p Relay — what the popup shows, from what it knows
+// ============================================================
+// Pure function, no chrome.* calls, so it can be tested.
+//
+// input:
+//   settings  { enabled, relayUrl, relayKey, relayLegacy }
+//   check     relay "check" answer, or null while it runs
+//   checkError  null | { status } (403, 503, other) | { network: true }
+//   onTwitch  active tab is twitch.tv
+//   playback  { status, stats } from bridge.js, or null
+//   hevc      browser can decode HEVC
+// ============================================================
+
+const TW2KDiagnose = (() => {
+    const CODEC_NAMES = { hev1: "HEVC", hvc1: "HEVC", avc1: "H.264", av01: "AV1" };
+
+    function parseVariants(s) {
+        return String(s || "")
+            .split(",")
+            .filter(Boolean)
+            .map((v) => {
+                const [h, fps, codec] = v.split(":");
+                return { height: Number(h) || 0, fps: Number(fps) || 0, codec: codec || "" };
+            });
+    }
+
+    function codecName(codec) {
+        return CODEC_NAMES[codec] || (codec ? codec.toUpperCase() : "");
+    }
+
+    function chainFrom({ check, checkError, hevc, playback }) {
+        const st = playback && playback.status;
+        const reasons = st ? Object.values(st.reasons || {}).flat() : [];
+        const chain = { Relay: "pending", Key: "pending", US: "pending", Login: "pending", HEVC: hevc ? "ok" : "warn" };
+
+        if (checkError) {
+            if (checkError.status === 403) {
+                chain.Relay = "ok";
+                chain.Key = "bad";
+            } else {
+                chain.Relay = "bad";
+            }
+        } else if (check) {
+            chain.Relay = "ok";
+            chain.Key = "ok";
+            const country = check.egress && check.egress.country;
+            chain.US = country === "US" ? "ok" : country ? "bad" : "pending";
+            const t = check.token_check || {};
+            chain.Login = t.logged_in ? "ok" : "warn";
+        }
+        if (reasons.includes("AUTHZ_GEO")) chain.US = "bad";
+        if (reasons.includes("AUTHZ_NOT_LOGGED_IN")) chain.Login = "warn";
+        if (st && st.ok && st.loggedIn && chain.Login === "pending") chain.Login = "ok";
+        return chain;
+    }
+
+    function figureFrom(stats, st, variants) {
+        const height = (stats && stats.height) || (st && st.height) || 0;
+        if (!height) return null;
+        const width = (stats && stats.width) || Math.round((height * 16) / 9);
+        const v = variants.find((x) => x.height === height);
+        const fps = (stats && stats.fps >= 20 ? Math.round(stats.fps / 10) * 10 : 0) || (v && v.fps) || 0;
+        const meta = [`${width}×${height}`];
+        if (v && v.codec) meta.push(codecName(v.codec));
+        if (stats && stats.bitrateKbps) meta.push(`${(stats.bitrateKbps / 1000).toFixed(1)} Mbps`);
+        if (stats) meta.push(`${stats.droppedPct || 0}% dropped`);
+        return { main: `${height}p`, rest: fps ? String(fps) : "", meta: meta.join(" · "), height };
+    }
+
+    function diagnose({ settings, check, checkError, onTwitch, playback, hevc }) {
+        const out = {
+            view: "main",
+            tone: "neutral", // ok | warn | bad | neutral
+            status: "",
+            figure: null,
+            showFrames: false,
+            fix: null, // { text, detail, action: { label, kind } }
+            chain: null,
+            update: null, // { from, to }
+        };
+
+        if (!settings || !settings.relayUrl || !settings.relayKey) {
+            out.view = "setup";
+            return out;
+        }
+
+        out.chain = chainFrom({ check, checkError, hevc, playback });
+
+        const relayVersion = (check && check.version) || (playback && playback.status && playback.status.relayVersion) || "";
+        if (settings.relayLegacy || (relayVersion && TW2K.compareVersions(relayVersion, TW2K.RELAY_VERSION) < 0)) {
+            out.update = { from: relayVersion || "3.x", to: TW2K.RELAY_VERSION };
+        }
+
+        if (!settings.enabled) {
+            out.status = "Off. Twitch plays as usual";
+            return out;
+        }
+
+        // Relay problems first: nothing else works without it.
+        if (checkError) {
+            out.tone = "bad";
+            if (checkError.status === 403) {
+                out.status = "The relay refused the key";
+                out.fix = { text: "The key in the extension doesn't match the relay's RELAY_KEY.", action: { label: "Enter the key again", kind: "manual" } };
+            } else if (checkError.status === 503) {
+                out.status = "The relay has no key set";
+                out.fix = { text: "Set a RELAY_KEY on the relay, or deploy it again from setup.", action: { label: "Open setup", kind: "setup" } };
+            } else if (checkError.network) {
+                out.status = "Can't reach the relay";
+                out.fix = { text: "Check the relay address, or deploy the relay again.", action: { label: "Open setup", kind: "setup" } };
+            } else {
+                out.status = `The relay answered with an error (${checkError.status})`;
+                out.fix = { text: "Deploying the relay again usually fixes this.", action: { label: "Open setup", kind: "setup" } };
+            }
+            return out;
+        }
+
+        if (!onTwitch) {
+            out.status = "Open a stream on Twitch";
+            return out;
+        }
+
+        const st = playback && playback.status;
+        const stats = playback && playback.stats;
+        if (!st) {
+            out.status = "Reload the stream to use the relay";
+            out.figure = figureFrom(stats, null, []);
+            return out;
+        }
+
+        const variants = parseVariants(st.variants);
+        const best = variants.reduce((a, v) => (v.height > (a ? a.height : 0) ? v : a), null);
+        const streamMax = (best && best.height) || st.height || 0;
+        out.figure = figureFrom(stats, st, variants);
+
+        if (!st.ok) {
+            out.tone = "bad";
+            out.status = "The relay failed on this stream";
+            out.fix = { text: `Playing without the relay (${st.error || "error"}).`, action: { label: "Open setup", kind: "setup" } };
+            return out;
+        }
+
+        const reasons = Object.values(st.reasons || {}).flat();
+        const unlocked = st.maxRes === "QUAD_HD" || st.maxRes === "ULTRA_HD";
+
+        if (!unlocked && reasons.includes("AUTHZ_GEO")) {
+            out.tone = "warn";
+            out.status = "Twitch sees the relay outside the US";
+            out.fix = {
+                text: "The relay lost its US placement, so 1440p stays locked.",
+                detail: "Deploy it again from setup, or with Wrangler from the relay folder.",
+                action: { label: "Deploy again", kind: "update" },
+            };
+            return out;
+        }
+        if (!unlocked && reasons.includes("AUTHZ_NOT_LOGGED_IN")) {
+            out.tone = "warn";
+            out.status = "Sign in to Twitch for 1440p";
+            out.fix = { text: "Twitch gives 1440p only to signed-in viewers.", action: { label: "Sign in", kind: "login" } };
+            return out;
+        }
+        if (!unlocked) {
+            out.tone = "warn";
+            out.status = "Twitch limits quality on this stream";
+            out.fix = { text: `Twitch's reason: ${reasons.join(", ") || st.maxRes || "unknown"}.` };
+            return out;
+        }
+
+        if (streamMax && streamMax < 1440) {
+            out.tone = "ok";
+            out.status = `This stream goes up to ${streamMax}p`;
+            out.fix = { text: "The streamer doesn't broadcast in 1440p. Streams that do will show it here." };
+            return out;
+        }
+
+        // Already playing the top variant: the browser clearly decodes it.
+        const playingBest = !!(stats && stats.height && streamMax && stats.height >= streamMax);
+        if (playingBest) out.chain.HEVC = "ok";
+
+        const hevcBest = best && (best.codec === "hev1" || best.codec === "hvc1");
+        if (hevcBest && !hevc && !playingBest) {
+            out.tone = "warn";
+            out.status = `Limited to ${variants.filter((v) => v.height < best.height).reduce((m, v) => Math.max(m, v.height), 0) || 1080}p on this stream`;
+            out.fix = {
+                text: "This stream has 1440p, but it comes in HEVC and this browser can't decode it.",
+                detail: "Turn on Use graphics acceleration when available in Chrome, restart Chrome and reload the stream.",
+                action: { label: "Open Chrome settings", kind: "chrome-settings" },
+            };
+            return out;
+        }
+
+        if (stats && streamMax && stats.height && stats.height < streamMax) {
+            out.tone = "ok";
+            out.status = `${streamMax}p is available on this stream`;
+            out.fix = { text: `The player picked ${stats.height}p. Choose ${streamMax}p in the player's quality menu; Auto lowers it on a slow connection.` };
+            return out;
+        }
+
+        out.tone = "ok";
+        out.status = "Relay active on this stream";
+        out.showFrames = !!(out.figure && out.figure.height >= 1440);
+        return out;
+    }
+
+    return { diagnose, parseVariants, codecName };
+})();
+
+globalThis.TW2KDiagnose = TW2KDiagnose;

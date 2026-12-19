@@ -73,7 +73,7 @@ async function renderIntro() {
         "need-hevc-text",
         hevc,
         "<b>HEVC playback</b> works in this browser.",
-        "<b>This browser can't play HEVC</b>, which Twitch uses for 1440p. In Chrome, turn on <i>Use graphics acceleration when available</i> in Settings › System and restart."
+        "<b>This browser can't play HEVC</b>, which Twitch uses for 1440p. In Chrome, turn on “Use graphics acceleration when available” in Settings › System and restart."
     );
 }
 

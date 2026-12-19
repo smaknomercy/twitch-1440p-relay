@@ -2,179 +2,207 @@
 // Twitch 1440p Relay — popup
 // ============================================================
 
-const toggle = document.getElementById("toggle");
-const urlInput = document.getElementById("relay-url");
-const keyInput = document.getElementById("relay-key");
-const keyReveal = document.getElementById("key-reveal");
-const statusEl = document.getElementById("status");
-const setupLink = document.getElementById("setup-link");
+const $ = (id) => document.getElementById(id);
 
-function flash(input) {
-    input.focus();
-    input.classList.add("invalid");
-    setTimeout(() => input.classList.remove("invalid"), 1500);
+const state = {
+    settings: null,
+    check: null,
+    checkError: null,
+    tab: null,
+    onTwitch: false,
+    playback: null,
+    hevc: TW2K.canPlayHevc(),
+    toggledNow: false,
+};
+
+function openPage(url) {
+    chrome.tabs.create({ url });
+    window.close();
 }
 
-function updateStatusText(enabled) {
-    statusEl.classList.remove("active", "inactive");
-    if (enabled) {
-        statusEl.textContent = "On — refresh the stream to apply";
-        statusEl.classList.add("active");
-    } else {
-        statusEl.textContent = "Disabled";
-        statusEl.classList.add("inactive");
+const setupUrl = (hash = "") => chrome.runtime.getURL("setup.html") + hash;
+
+// ---------------- Views ----------------
+
+function showView(name) {
+    for (const v of ["setup", "main", "settings"]) $(`view-${v}`).hidden = v !== name;
+    $("settings-btn").hidden = name !== "main";
+    $("back-btn").hidden = name !== "settings";
+}
+
+function render() {
+    const s = state.settings;
+    if (!s || !s.relayUrl || !s.relayKey) {
+        showView("setup");
+        return;
     }
-}
+    if (!$("view-settings").hidden) return;
+    showView("main");
 
-// ---- Load ----
+    const d = TW2KDiagnose.diagnose(state);
 
-TW2K.load().then(({ enabled, relayUrl, relayKey }) => {
-    toggle.checked = enabled;
-    urlInput.value = relayUrl;
-    keyInput.value = relayKey;
-    updateStatusText(enabled);
-});
+    // Status line
+    let tone = d.tone;
+    let text = d.status;
+    if (state.toggledNow && state.onTwitch) {
+        tone = "neutral";
+        text = s.enabled ? "Reload the stream to use the relay" : "Reload the stream to turn the relay off";
+    }
+    $("status-dot").className = "dot " + ({ ok: "ok", warn: "warn", bad: "bad" }[tone] || "");
+    $("status-text").textContent = text || "Checking…";
 
-// ---- Save fields ----
+    // Figure
+    $("figure").hidden = !d.figure;
+    if (d.figure) {
+        $("figure-main").textContent = d.figure.main;
+        $("figure-rest").textContent = d.figure.rest;
+        $("figure-meta").textContent = d.figure.meta;
+    }
+    $("frames").hidden = !d.showFrames || state.toggledNow;
 
-// If someone pastes a URL with ?key=..., split it into both fields.
-urlInput.addEventListener("change", () => {
-    const { url, key } = TW2K.splitUrl(urlInput.value);
-    urlInput.value = url;
-    if (key) keyInput.value = key;
-    chrome.storage.local.set({ relayUrl: url, relayKey: keyInput.value.trim() });
-});
-
-keyInput.addEventListener("change", () => {
-    chrome.storage.local.set({ relayKey: keyInput.value.trim() });
-});
-
-keyReveal.addEventListener("click", () => {
-    const hidden = keyInput.type === "password";
-    keyInput.type = hidden ? "text" : "password";
-    keyReveal.textContent = hidden ? "Hide" : "Show";
-});
-
-// ---- Toggle ----
-
-toggle.addEventListener("change", () => {
-    const enabled = toggle.checked;
-    if (enabled) {
-        if (!urlInput.value.trim()) {
-            toggle.checked = false;
-            return flash(urlInput);
+    // Fix
+    $("fix").hidden = !d.fix || state.toggledNow;
+    if (d.fix) {
+        $("fix-text").textContent = d.fix.text;
+        $("fix-detail").hidden = !d.fix.detail;
+        $("fix-detail").textContent = d.fix.detail || "";
+        $("fix-action").hidden = !d.fix.action;
+        if (d.fix.action) {
+            $("fix-action").textContent = d.fix.action.label;
+            $("fix-action").dataset.kind = d.fix.action.kind;
         }
-        if (!keyInput.value.trim()) {
-            toggle.checked = false;
-            return flash(keyInput);
-        }
     }
-    chrome.storage.local.set({
-        enabled,
-        relayUrl: urlInput.value.trim(),
-        relayKey: keyInput.value.trim(),
-    });
-    updateStatusText(enabled);
-});
 
-// ---- Relay test ----
+    // Update banner
+    $("update").hidden = !d.update;
+    if (d.update) $("update-text").textContent = `Relay update: ${d.update.from} → ${d.update.to}`;
 
-const testBtn = document.getElementById("test-btn");
-const testResult = document.getElementById("test-result");
+    // Chain
+    TW2KUI.renderChain($("chain"), d.chain || {});
+    const egress = state.check && state.check.egress;
+    $("chain-note").textContent = egress && egress.country ? [egress.city, egress.country].filter(Boolean).join(", ") : "";
 
-const RES_NAMES = { ULTRA_HD: "2160p", QUAD_HD: "1440p", FULL_HD: "1080p" };
-
-function addRow(label, value, cls) {
-    const li = document.createElement("li");
-    const l = document.createElement("span");
-    l.className = "label";
-    l.textContent = label;
-    const v = document.createElement("span");
-    v.className = cls;
-    v.textContent = value;
-    li.append(l, v);
-    testResult.append(li);
+    // Toggle
+    $("toggle").setAttribute("aria-checked", String(!!s.enabled));
 }
 
-async function getTwitchAuth() {
-    try {
-        const c = await chrome.cookies.get({ url: "https://www.twitch.tv", name: "auth-token" });
-        return c ? "OAuth " + decodeURIComponent(c.value) : "";
-    } catch {
-        return "";
-    }
+function renderSettings() {
+    const s = state.settings;
+    $("s-url").value = s.relayUrl;
+    $("s-key").value = s.relayKey;
+    const relay = (state.check && state.check.version) || "unknown";
+    $("s-version").textContent = `Relay ${relay} · extension ${chrome.runtime.getManifest().version}`;
 }
 
-async function getActiveChannel() {
+// ---------------- Data ----------------
+
+async function loadTab() {
     try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        const m = tab?.url?.match(/^https:\/\/www\.twitch\.tv\/([a-z0-9_]{1,25})(?:[/?#]|$)/i);
-        return m ? m[1] : "";
+        state.tab = tab || null;
+        state.onTwitch = !!(tab && tab.url && /^https:\/\/www\.twitch\.tv\//.test(tab.url));
     } catch {
-        return "";
+        state.tab = null;
+        state.onTwitch = false;
     }
 }
 
-testBtn.addEventListener("click", async () => {
-    const relayUrl = urlInput.value.trim();
-    const relayKey = keyInput.value.trim();
-    if (!relayUrl) return flash(urlInput);
-    if (!relayKey) return flash(keyInput);
+function channelFromTab() {
+    const m = state.tab && state.tab.url && state.tab.url.match(/^https:\/\/www\.twitch\.tv\/([a-z0-9_]{1,25})(?:[/?#]|$)/i);
+    return m ? m[1] : "twitch";
+}
 
-    testBtn.disabled = true;
-    testBtn.textContent = "Testing…";
-    testResult.replaceChildren();
-    testResult.hidden = false;
-
-    try {
-        const [auth, channel] = await Promise.all([getTwitchAuth(), getActiveChannel()]);
-        const r = await fetch(TW2K.buildUrl(relayUrl, relayKey), {
-            method: "POST",
-            body: JSON.stringify({ type: "check", channel, auth }),
-        });
-
-        if (r.status === 403) {
-            addRow("Relay", "wrong key", "bad");
-            return;
-        }
-        if (r.status === 503) {
-            addRow("Relay", "RELAY_KEY not set on the relay", "bad");
-            return;
-        }
-        if (!r.ok) {
-            addRow("Relay", `error ${r.status}`, "bad");
-            return;
-        }
-
-        const j = await r.json();
-        addRow("Relay", `running v${j.version}`, "ok");
-
-        const country = j.egress?.country || "?";
-        const where = [country, j.egress?.city].filter(Boolean).join(", ");
-        addRow("Twitch sees", where, country === "US" ? "ok" : "warn");
-
-        const t = j.token_check || {};
-        if (t.error) {
-            addRow("Token", "Twitch rejected the request", "bad");
-            return;
-        }
-        addRow("Logged in", t.logged_in ? "yes" : "no", t.logged_in ? "ok" : "bad");
-
-        const res = RES_NAMES[t.maximum_resolution] || t.maximum_resolution || "?";
-        const reasons = Object.values(t.maximum_resolution_reasons || {}).flat();
-        const unlocked = ["QUAD_HD", "ULTRA_HD"].includes(t.maximum_resolution);
-        addRow("Max quality", unlocked ? res : `${res} (${[...new Set(reasons)].join(", ") || "limited"})`, unlocked ? "ok" : "bad");
-    } catch (e) {
-        addRow("Relay", "can't reach it — check the URL", "bad");
-    } finally {
-        testBtn.disabled = false;
-        testBtn.textContent = "Test relay";
+async function loadPlayback() {
+    if (!state.onTwitch || !state.tab) {
+        state.playback = null;
+        return;
     }
-});
+    try {
+        state.playback = (await chrome.tabs.sendMessage(state.tab.id, { action: "getPlayback" })) || null;
+    } catch {
+        state.playback = null; // page opened before the extension, or not a player page
+    }
+}
 
-// ---- Setup link ----
+async function runCheck() {
+    const s = state.settings;
+    try {
+        const auth = await TW2KUI.twitchAuth();
+        const r = await TW2K.callRelay(s.relayUrl, s.relayKey, { type: "check", channel: channelFromTab(), auth });
+        if (r.ok) {
+            state.check = await r.json();
+            state.checkError = null;
+        } else {
+            state.check = null;
+            state.checkError = { status: r.status };
+        }
+    } catch {
+        state.check = null;
+        state.checkError = { network: true };
+    }
+    state.settings = await TW2K.load(); // relayLegacy may have changed
+}
 
-setupLink.addEventListener("click", (e) => {
-    e.preventDefault();
-    chrome.tabs.create({ url: "https://github.com/smaknomercy/twitch-1440p-relay#setup" });
-});
+// ---------------- Actions ----------------
+
+function onFixAction() {
+    const kind = $("fix-action").dataset.kind;
+    if (kind === "manual") return openPage(setupUrl("#manual"));
+    if (kind === "setup") return openPage(setupUrl());
+    if (kind === "update") return openPage(setupUrl("#update"));
+    if (kind === "login") return openPage("https://www.twitch.tv/login");
+    if (kind === "chrome-settings") return openPage("chrome://settings/system");
+}
+
+async function onToggle() {
+    const enabled = !state.settings.enabled;
+    await chrome.storage.local.set({ enabled });
+    state.settings.enabled = enabled;
+    state.toggledNow = true;
+    render();
+}
+
+// ---------------- Start ----------------
+
+async function init() {
+    $("open-setup").addEventListener("click", () => openPage(setupUrl()));
+    $("toggle").addEventListener("click", onToggle);
+    $("fix-action").addEventListener("click", onFixAction);
+    $("update-btn").addEventListener("click", () => openPage(setupUrl("#update")));
+    $("settings-btn").addEventListener("click", () => {
+        renderSettings();
+        showView("settings");
+    });
+    $("back-btn").addEventListener("click", () => {
+        showView("main");
+        render();
+    });
+    $("s-key-show").addEventListener("click", () => {
+        const hidden = $("s-key").type === "password";
+        $("s-key").type = hidden ? "text" : "password";
+        $("s-key-show").textContent = hidden ? "Hide" : "Show";
+    });
+    $("s-redeploy").addEventListener("click", () => openPage(setupUrl("#update")));
+    $("s-manual").addEventListener("click", () => openPage(setupUrl("#manual")));
+
+    state.settings = await TW2K.load();
+    if (!state.settings.relayUrl || !state.settings.relayKey) {
+        render();
+        return;
+    }
+
+    await loadTab();
+    await loadPlayback();
+    render();
+
+    await runCheck();
+    render();
+
+    // Live stats while the popup is open
+    setInterval(async () => {
+        await loadPlayback();
+        render();
+    }, 2000);
+}
+
+init();

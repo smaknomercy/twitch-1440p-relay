@@ -1,66 +1,99 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=340" />
+  <meta charset="UTF-8">
   <title>Twitch 1440p Relay</title>
-  <link rel="stylesheet" href="popup.css" />
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="popup.css">
 </head>
-
 <body>
-  <div class="container">
-    <div class="header">
-      <img src="icons/icon48.png" alt="Icon" class="logo" />
-      <h1>Twitch 1440p</h1>
+<div class="popup">
+  <header class="header">
+    <div class="brand">
+      <svg aria-hidden="true" width="20" height="16" viewBox="0 0 20 16" fill="none"><rect x="0.75" y="0.75" width="18.5" height="14.5" rx="2" stroke="#6ea8fe" stroke-width="1.5"/><rect x="4" y="4" width="9" height="7" rx="1" fill="#6ea8fe"/></svg>
+      Twitch 1440p Relay
+    </div>
+    <button class="icon-btn" id="settings-btn" aria-label="Settings" hidden>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
+    <button class="icon-btn" id="back-btn" aria-label="Back" hidden>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+    </button>
+  </header>
+
+  <!-- First run -->
+  <section id="view-setup" class="view" hidden>
+    <h1 class="title">Set up your relay</h1>
+    <p class="secondary">The extension needs a small relay on your own free Cloudflare account. Setup takes about two minutes and doesn't need a terminal.</p>
+    <div class="spacer"></div>
+    <button class="btn btn-primary" id="open-setup">Open setup</button>
+  </section>
+
+  <!-- Main -->
+  <section id="view-main" class="view" hidden>
+    <div class="update card" id="update" hidden>
+      <span class="secondary" id="update-text"></span>
+      <button class="btn btn-secondary btn-small" id="update-btn">Update</button>
     </div>
 
-    <div class="status-bar">
-      <span id="status" class="status inactive">Disabled</span>
-    </div>
-
-    <div class="control-group">
-      <div class="toggle-row">
-        <label for="toggle">Enable bypass</label>
-        <label class="switch">
-          <input type="checkbox" id="toggle" />
-          <span class="slider"></span>
-        </label>
+    <div class="hero">
+      <div class="status"><span class="dot" id="status-dot"></span><span id="status-text">Checking…</span></div>
+      <div id="figure" hidden>
+        <h1 class="figure"><span id="figure-main"></span><span class="figure-rest" id="figure-rest"></span></h1>
+        <p class="mono muted" id="figure-meta"></p>
       </div>
     </div>
 
-    <div class="control-group">
-      <label for="relay-url" class="input-label">Relay URL</label>
-      <input type="url" id="relay-url" placeholder="https://twitch-relay.you.workers.dev" spellcheck="false" />
+    <div class="frames" id="frames" role="img" aria-label="1440p frame compared with a 1080p frame: 78% more pixels" hidden>
+      <div class="frame-1080"><span class="mono muted">1080p</span></div>
+      <span class="frame-label mono">1440p · +78% pixels</span>
     </div>
 
-    <div class="control-group">
-      <label for="relay-key" class="input-label">Relay key</label>
+    <div class="card fix" id="fix" hidden>
+      <p class="fix-text" id="fix-text"></p>
+      <p class="fix-detail secondary" id="fix-detail" hidden></p>
+      <button class="btn btn-secondary btn-small" id="fix-action" hidden></button>
+    </div>
+
+    <div class="card chain">
+      <div class="chain-head"><span class="title">Signal chain</span><span class="note" id="chain-note"></span></div>
+      <ul class="chain-links" id="chain"></ul>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="card toggle-row">
+      <label for="toggle" id="toggle-label">Use relay on Twitch</label>
+      <button class="switch" id="toggle" role="switch" aria-checked="false" aria-labelledby="toggle-label"><span class="track"><span class="thumb"></span></span></button>
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section id="view-settings" class="view" hidden>
+    <h1 class="title">Settings</h1>
+    <div class="field">
+      <label for="s-url">Relay address</label>
+      <input class="input" id="s-url" readonly>
+    </div>
+    <div class="field">
+      <label for="s-key">Relay key</label>
       <div class="key-row">
-        <input type="password" id="relay-key" placeholder="RELAY_KEY" spellcheck="false" autocomplete="off" />
-        <button type="button" id="key-reveal" class="small-btn">Show</button>
+        <input class="input" id="s-key" type="password" readonly>
+        <button class="btn btn-secondary btn-small" id="s-key-show">Show</button>
       </div>
-      <p class="hint">
-        Deploy your own <a href="#" id="setup-link">relay</a>, then paste its URL and key.
-        Never use someone else's relay: it receives your Twitch session.
-      </p>
     </div>
-
-    <div class="control-group">
-      <button type="button" id="test-btn" class="wide-btn">Test relay</button>
-      <ul id="test-result" class="test-result" hidden></ul>
+    <p class="muted small" id="s-version"></p>
+    <div class="spacer"></div>
+    <div class="settings-actions">
+      <button class="btn btn-secondary" id="s-redeploy">Deploy the relay again</button>
+      <button class="btn btn-secondary" id="s-manual">Use another relay</button>
+      <a class="link-btn" href="https://github.com/smaknomercy/twitch-1440p-relay#troubleshooting" target="_blank" rel="noreferrer">Help</a>
     </div>
-
-    <div class="info-card">
-      <p>
-        Only the master playlist goes through your relay.
-        Video streams stay direct. Refresh the stream after toggling.
-      </p>
-    </div>
-  </div>
-
-  <script src="config.js"></script>
-  <script src="popup.js"></script>
+  </section>
+</div>
+<script src="config.js"></script>
+<script src="ui.js"></script>
+<script src="diagnose.js"></script>
+<script src="popup.js"></script>
 </body>
-
 </html>
