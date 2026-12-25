@@ -20,7 +20,7 @@
   <!-- 1 · Intro -->
   <section id="step-intro" class="step">
     <h1>Set up your relay</h1>
-    <p class="lead">Twitch decides the maximum quality from where you watch. This extension asks Twitch for the stream through a small relay that runs on your own free Cloudflare account, in the US. The video itself still comes to you directly.</p>
+    <p class="lead">Twitch decides the maximum quality from where you watch. This extension asks Twitch for the stream through a small relay that runs on your own free Cloudflare account, in a region where Twitch doesn't cap quality (the US by default). The video itself still comes to you directly.</p>
 
     <div class="card chain">
       <div class="chain-head"><span class="title">Signal chain</span><span class="note" id="intro-chain-note">Checking this browser…</span></div>
@@ -38,7 +38,7 @@
       <ul>
         <li>The relay receives your Twitch session to request a 1440p stream for you. It runs on your Cloudflare account only and keeps nothing.</li>
         <li>Setup uses a Cloudflare token once, to upload the relay. The extension doesn't store it.</li>
-        <li>Twitch sees stream requests from a US address while you watch from elsewhere. This may go against Twitch's terms.</li>
+        <li>Twitch sees stream requests from the relay's address (in the US by default) while you watch from elsewhere. This may go against Twitch's terms.</li>
       </ul>
     </details>
 

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Twitch 1440p Relay",
   "homepage_url": "https://github.com/smaknomercy/twitch-1440p-relay",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Watch Twitch in 1440p from regions where it's capped at 1080p, through a relay on your own Cloudflare account.",
   "permissions": [
     "storage",

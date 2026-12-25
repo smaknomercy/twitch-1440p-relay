@@ -32,7 +32,7 @@ const TW2KDiagnose = (() => {
     function chainFrom({ check, checkError, hevc, playback }) {
         const st = playback && playback.status;
         const reasons = st ? Object.values(st.reasons || {}).flat() : [];
-        const chain = { Relay: "pending", Key: "pending", US: "pending", Login: "pending", HEVC: hevc ? "ok" : "warn" };
+        const chain = { Relay: "pending", Key: "pending", Region: "pending", Login: "pending", HEVC: hevc ? "ok" : "warn" };
 
         if (checkError) {
             if (checkError.status === 403) {
@@ -44,12 +44,13 @@ const TW2KDiagnose = (() => {
         } else if (check) {
             chain.Relay = "ok";
             chain.Key = "ok";
-            const country = check.egress && check.egress.country;
-            chain.US = country === "US" ? "ok" : country ? "bad" : "pending";
+            // Region: whether Twitch caps quality where the relay runs.
+            const geo = TW2K.relayGeoLimited(check.token_check);
+            chain.Region = geo === true ? "bad" : geo === false ? "ok" : "pending";
             const t = check.token_check || {};
             chain.Login = t.logged_in ? "ok" : "warn";
         }
-        if (reasons.includes("AUTHZ_GEO")) chain.US = "bad";
+        if (reasons.includes("AUTHZ_GEO")) chain.Region = "bad";
         if (reasons.includes("AUTHZ_NOT_LOGGED_IN")) chain.Login = "warn";
         if (st && st.ok && st.loggedIn && chain.Login === "pending") chain.Login = "ok";
         return chain;
@@ -150,10 +151,10 @@ const TW2KDiagnose = (() => {
 
         if (!unlocked && reasons.includes("AUTHZ_GEO")) {
             out.tone = "warn";
-            out.status = "Twitch sees the relay outside the US";
+            out.status = "Twitch limits quality where the relay runs";
             out.fix = {
-                text: "The relay lost its US placement, so 1440p stays locked.",
-                detail: "Deploy it again from setup, or with Wrangler from the relay folder.",
+                text: "Twitch caps 1440p in the region the relay runs from, so it stays locked.",
+                detail: "Deploy the relay from setup or with Wrangler: both pin it to the US, where Twitch doesn't cap it.",
                 action: { label: "Deploy again", kind: "update" },
             };
             return out;

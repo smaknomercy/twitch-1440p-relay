@@ -57,7 +57,7 @@ async function renderIntro() {
     TW2KUI.renderChain($("intro-chain"), {
         Relay: "pending",
         Key: "pending",
-        US: "pending",
+        Region: "pending",
         Login: loggedIn ? "ok" : "warn",
         HEVC: hevc ? "ok" : "warn",
     });
@@ -168,7 +168,7 @@ async function onDeploy() {
 
         await chrome.storage.local.set({ relayUrl: res.relayUrl, relayKey: res.relayKey, enabled: true, relayLegacy: false });
         $("token").value = "";
-        await renderDone({ egressCountry: res.egressCountry, live: res.live, version: res.version });
+        await renderDone({ geoLimited: res.geoLimited, live: res.live, version: res.version });
     } catch (err) {
         deployError(String(err.message || err));
     } finally {
@@ -204,7 +204,7 @@ async function onManualSave() {
         if (!r.ok) throw new Error(`The relay answered with an error (${r.status}).`);
         const status = await r.json();
         await chrome.storage.local.set({ relayUrl: url, relayKey: key, enabled: true });
-        await renderDone({ egressCountry: status.egress && status.egress.country, live: true, version: status.version, manual: true });
+        await renderDone({ geoLimited: TW2K.relayGeoLimited(status.token_check), live: true, version: status.version, manual: true });
     } catch (err) {
         $("manual-error").textContent = err instanceof TypeError ? "Can't reach this address. Check the URL." : String(err.message || err);
         $("manual-error").hidden = false;
@@ -215,13 +215,13 @@ async function onManualSave() {
 
 // ---------------- Done ----------------
 
-async function renderDone({ egressCountry, live, version, manual = false }) {
+async function renderDone({ geoLimited, live, version, manual = false }) {
     const { loggedIn, hevc } = await browserChecks();
-    const us = egressCountry === "US";
+
     TW2KUI.renderChain($("done-chain"), {
         Relay: live ? "ok" : "warn",
         Key: live ? "ok" : "pending",
-        US: !live ? "pending" : us ? "ok" : "bad",
+        Region: !live || geoLimited == null ? "pending" : geoLimited ? "bad" : "ok",
         Login: loggedIn ? "ok" : "warn",
         HEVC: hevc ? "ok" : "warn",
     });
@@ -229,13 +229,16 @@ async function renderDone({ egressCountry, live, version, manual = false }) {
 
     const hints = [];
     if (!live) hints.push("The relay was deployed but isn't answering yet. New workers.dev addresses can take a few minutes. Open the popup and press Test later.");
-    if (live && !us) hints.push("Twitch sees the relay outside the US, so 1440p stays locked. The relay needs the US placement: deploy it again from here or with Wrangler.");
+    if (live && geoLimited)
+        hints.push(
+            "Twitch caps 1440p where this relay runs. Deploy it from here or with Wrangler: both pin the relay to the US, where Twitch doesn't cap it."
+        );
     if (!loggedIn) hints.push("Sign in to Twitch in this browser: 1440p is only for signed-in viewers.");
     if (!hevc) hints.push("Turn on graphics acceleration in Chrome (Settings › System) and restart, so the browser can play HEVC.");
     $("done-hint").textContent = hints.join(" ");
     $("done-hint").hidden = hints.length === 0;
 
-    const allGood = live && us && loggedIn && hevc;
+    const allGood = live && geoLimited !== true && loggedIn && hevc;
     $("done-title").textContent = mode === "update" ? "Relay updated" : allGood ? "Relay ready" : "Almost there";
     $("done-token-note").hidden = manual;
     show("step-done");

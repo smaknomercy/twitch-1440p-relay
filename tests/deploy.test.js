@@ -13,7 +13,7 @@ function load() {
 }
 
 // Fake Cloudflare API plus the deployed relay on workers.dev
-function fakeCloudflare({ subdomain = "me", accounts = [{ id: "acc1", name: "Me" }], egress = "US", liveAfter = 1 } = {}) {
+function fakeCloudflare({ subdomain = "me", accounts = [{ id: "acc1", name: "Me" }], egress = "US", geo = false, liveAfter = 1 } = {}) {
     const calls = [];
     let deployed = null;
     let enabled = false;
@@ -41,7 +41,8 @@ function fakeCloudflare({ subdomain = "me", accounts = [{ id: "acc1", name: "Me"
             const body = JSON.parse(opts.body);
             const secret = deployed.meta.bindings.find((b) => b.name === "RELAY_KEY").text;
             if (body.key !== secret) return json({ error: "Forbidden" }, 403);
-            return json({ status: "running", version: "4.0.0", egress: { country: egress, city: "Ashburn" } });
+            const reasons = geo ? { QUAD_HD: ["AUTHZ_GEO", "AUTHZ_NOT_LOGGED_IN"] } : { QUAD_HD: ["AUTHZ_NOT_LOGGED_IN"] };
+            return json({ status: "running", version: "4.0.0", egress: { country: egress, city: "Ashburn" }, token_check: { maximum_resolution: "FULL_HD", maximum_resolution_reasons: reasons, logged_in: false } });
         }
         throw new Error("unexpected " + url);
     }
@@ -80,13 +81,22 @@ test("an update keeps the existing key", async () => {
     assert.equal(cf.deployed.meta.bindings[0].text, "existing-key-1234567890");
 });
 
-test("reports a relay that doesn't run in the US", async () => {
+test("reports a relay where Twitch caps quality", async () => {
     const D = load();
-    const cf = fakeCloudflare({ egress: "UA" });
+    const cf = fakeCloudflare({ egress: "UA", geo: true });
     const log = [];
     const res = await D.deployRelay({ token: "T", workerSource: "x", scriptName: "relay", log: (...a) => log.push(a), fetchImpl: cf.fetchImpl, sleep: noSleep });
-    assert.equal(res.egressCountry, "UA");
+    assert.equal(res.geoLimited, true);
     assert.deepEqual(log.at(-1).slice(0, 2), ["placement", "fail"]);
+});
+
+test("a relay outside the US without a geo cap passes (issue #1)", async () => {
+    const D = load();
+    const cf = fakeCloudflare({ egress: "DE" });
+    const log = [];
+    const res = await D.deployRelay({ token: "T", workerSource: "x", scriptName: "relay", log: (...a) => log.push(a), fetchImpl: cf.fetchImpl, sleep: noSleep });
+    assert.equal(res.geoLimited, false);
+    assert.deepEqual(log.at(-1).slice(0, 2), ["placement", "ok"]);
 });
 
 test("explains a missing workers.dev subdomain and a token without access", async () => {

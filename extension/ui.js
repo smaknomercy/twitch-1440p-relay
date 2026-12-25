@@ -3,7 +3,7 @@
 // ============================================================
 
 const TW2KUI = {
-    CHAIN: ["Relay", "Key", "US", "Login", "HEVC"],
+    CHAIN: ["Relay", "Key", "Region", "Login", "HEVC"],
 
     // states: { Relay: "ok"|"warn"|"bad"|"pending", ... }
     renderChain(listEl, states) {

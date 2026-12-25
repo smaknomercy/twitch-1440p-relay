@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.1 — 2026-12-25
+
+- The relay no longer has to run in the US. The setup page and the popup now ask whether Twitch caps quality where the relay runs (`AUTHZ_GEO` in its token), not which country it is in, so a relay in, say, Germany passes. The signal chain's **US** link is now **Region**. ([#1](https://github.com/smaknomercy/twitch-1440p-relay/issues/1))
+- README: deploying the relay from the Cloudflare dashboard, without Wrangler or an API token. ([#1](https://github.com/smaknomercy/twitch-1440p-relay/issues/1))
+
 ## 4.0.0 — 2026-12-19
 
 Update both the extension and the relay. The popup offers the relay update; until then, a 3.x relay keeps working.

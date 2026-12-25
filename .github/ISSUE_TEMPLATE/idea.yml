@@ -1,0 +1,16 @@
+name: Idea or improvement
+description: Something the extension or the relay could do better.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What you're trying to do and what would help.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Anything else
+      description: Other tools that do it, screenshots, browsers or platforms it's about.

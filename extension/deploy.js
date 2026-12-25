@@ -168,9 +168,13 @@ const TW2KDeploy = (() => {
         }
         log("live", "ok", `Relay ${status.version}`);
 
+        // What matters is whether Twitch caps quality where the relay runs,
+        // not the country: an anonymous token lists AUTHZ_GEO if it does.
         const country = status.egress && status.egress.country;
-        const where = [country, status.egress && status.egress.city].filter(Boolean).join(", ") || "unknown";
-        log("placement", country === "US" ? "ok" : "fail", where);
+        const where = [status.egress && status.egress.city, country].filter(Boolean).join(", ") || "unknown";
+        const reasons = Object.values((status.token_check && status.token_check.maximum_resolution_reasons) || {}).flat();
+        const geoLimited = reasons.includes("AUTHZ_GEO");
+        log("placement", geoLimited ? "fail" : "ok", geoLimited ? `${where}: Twitch caps quality here` : where);
 
         return {
             relayUrl,
@@ -178,6 +182,7 @@ const TW2KDeploy = (() => {
             accountId: account.id,
             live: true,
             egressCountry: country,
+            geoLimited,
             version: status.version,
         };
     }

@@ -1,0 +1,85 @@
+name: Something doesn't work
+description: 1440p doesn't show up, the relay fails, the popup says something odd.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open the popup on the stream first: it names the problem in most cases. The [Troubleshooting](https://github.com/smaknomercy/twitch-1440p-relay#troubleshooting) section covers the common ones.
+
+        **Don't post your relay address or `RELAY_KEY`.** The popup on a stream doesn't show them, so its screenshot is safe.
+  - type: textarea
+    id: popup
+    attributes:
+      label: Popup screenshot
+      description: Open the popup on the stream where it doesn't work and paste a screenshot here.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you expected and what you see instead.
+      placeholder: The quality menu shows 1080p60 as the highest, the popup says…
+    validations:
+      required: true
+  - type: input
+    id: channel
+    attributes:
+      label: Channel
+      description: A channel that broadcasts in 1440p where you see the problem.
+      placeholder: twitch.tv/…
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser
+      options:
+        - Chrome
+        - Edge
+        - Brave
+        - Opera
+        - Firefox
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: browser-version
+    attributes:
+      label: Browser and OS versions
+      placeholder: Chrome 143, macOS 15.2
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Extension and relay versions
+      description: In the popup, open ⚙️. It shows both.
+      placeholder: Relay 4.0.0 · extension 4.0.1
+    validations:
+      required: true
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: How the relay was deployed
+      options:
+        - From the extension's setup page
+        - With Wrangler
+        - From the Cloudflare dashboard
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Console lines (optional)
+      description: On the stream page, open DevTools (Cmd+Option+J / Ctrl+Shift+J), filter by `Twitch 2K` and paste the lines. Remove any relay address or key first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checked
+      options:
+        - label: I'm signed in to Twitch in this browser.
+          required: true
+        - label: I reloaded the stream after turning the relay on.
+          required: true

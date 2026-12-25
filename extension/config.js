@@ -37,6 +37,17 @@ var TW2K = {
     // Relay version this extension ships with (relay/worker.js VERSION).
     RELAY_VERSION: "4.0.0",
 
+    // Does Twitch cap quality by location where the relay runs? From the
+    // relay's token check: true (AUTHZ_GEO), false (no geo cap) or null
+    // (unknown). This, not the country, is what matters: Twitch gives 1440p
+    // in many countries, so the relay doesn't have to run in the US.
+    relayGeoLimited(tokenCheck) {
+        if (!tokenCheck || tokenCheck.error) return null;
+        const reasons = Object.values(tokenCheck.maximum_resolution_reasons || {}).flat();
+        if (reasons.includes("AUTHZ_GEO")) return true;
+        return tokenCheck.maximum_resolution_reasons ? false : null;
+    },
+
     // -1, 0 or 1, comparing dotted versions like "3.2.0" and "4.0.0".
     compareVersions(a, b) {
         const pa = String(a || "0").split(".").map(Number);

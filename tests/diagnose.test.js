@@ -10,7 +10,7 @@ vm.runInContext(CONFIG + "\nthis.TW2K = TW2K;\n" + SRC, ctx);
 const { diagnose } = ctx.TW2KDiagnose;
 
 const SETTINGS = { enabled: true, relayUrl: "https://r.me.workers.dev/", relayKey: "k".repeat(32), relayLegacy: false };
-const CHECK = { version: "4.0.0", egress: { country: "US", city: "Ashburn" }, token_check: { maximum_resolution: "ULTRA_HD", logged_in: true } };
+const CHECK = { version: "4.0.0", egress: { country: "US", city: "Ashburn" }, token_check: { maximum_resolution: "ULTRA_HD", maximum_resolution_reasons: {}, logged_in: true } };
 const STATUS = { ok: true, maxRes: "ULTRA_HD", height: 1440, variants: "1440:60:hev1,1080:60:avc1,720:60:avc1", reasons: {}, loggedIn: true, relayVersion: "4.0.0" };
 const STATS = { width: 2560, height: 1440, fps: 60, droppedPct: 0, buffer: 1.2, bitrateKbps: 9900 };
 const base = { settings: SETTINGS, check: CHECK, checkError: null, onTwitch: true, playback: { status: STATUS, stats: STATS }, hevc: true };
@@ -28,7 +28,7 @@ test("all good → active, figure, frames, full chain", () => {
     assert.equal(d.figure.rest, "60");
     assert.equal(d.figure.meta, "2560×1440 · HEVC · 9.9 Mbps · 0% dropped");
     assert.equal(d.showFrames, true);
-    assert.deepEqual(d.chain, { Relay: "ok", Key: "ok", US: "ok", Login: "ok", HEVC: "ok" });
+    assert.deepEqual(d.chain, { Relay: "ok", Key: "ok", Region: "ok", Login: "ok", HEVC: "ok" });
     assert.equal(d.update, null);
 });
 
@@ -41,10 +41,22 @@ test("no HEVC in the browser → limited with a fix", () => {
     assert.equal(d.figure.meta.split(" · ")[1], "H.264");
 });
 
-test("relay outside the US → geo fix and US link red", () => {
+test("Twitch geo-caps the relay → geo fix and Region link red", () => {
     const d = plain(diagnose({ ...base, playback: { status: { ...STATUS, maxRes: "FULL_HD", reasons: { QUAD_HD: ["AUTHZ_GEO"] } }, stats: STATS } }));
-    assert.equal(d.status, "Twitch sees the relay outside the US");
-    assert.equal(d.chain.US, "bad");
+    assert.equal(d.status, "Twitch limits quality where the relay runs");
+    assert.equal(d.chain.Region, "bad");
+});
+
+test("relay outside the US without a geo cap is fine (issue #1)", () => {
+    const check = { ...CHECK, egress: { country: "DE", city: "Frankfurt am Main" }, token_check: { maximum_resolution: "QUAD_HD", maximum_resolution_reasons: { ULTRA_HD: ["AUTHZ_NOT_LOGGED_IN"] }, logged_in: false } };
+    const d = plain(diagnose({ ...base, check }));
+    assert.equal(d.chain.Region, "ok");
+    assert.equal(d.status, "Relay active on this stream");
+});
+
+test("geo cap reported by the relay's check → Region link red", () => {
+    const check = { ...CHECK, egress: { country: "UA" }, token_check: { maximum_resolution: "FULL_HD", maximum_resolution_reasons: { QUAD_HD: ["AUTHZ_GEO"] }, logged_in: true } };
+    assert.equal(diagnose({ ...base, check }).chain.Region, "bad");
 });
 
 test("not signed in → sign-in fix", () => {
