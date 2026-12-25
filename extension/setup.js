@@ -47,9 +47,21 @@ async function browserChecks() {
     return { loggedIn, hevc };
 }
 
-function setNeed(dotId, textId, ok, okHtml, badHtml) {
+// text: { bold, rest, link: { label, href } }
+function setNeed(dotId, textId, ok, text) {
     $(dotId).className = "dot " + (ok ? "ok" : "warn");
-    if (textId) $(textId).innerHTML = ok ? okHtml : badHtml;
+    const b = document.createElement("b");
+    b.textContent = text.bold;
+    const parts = [b, " " + text.rest];
+    if (text.link) {
+        const a = document.createElement("a");
+        a.href = text.link.href;
+        a.target = "_blank";
+        a.rel = "noreferrer";
+        a.textContent = text.link.label;
+        parts.push(" ", a);
+    }
+    $(textId).replaceChildren(...parts);
 }
 
 async function renderIntro() {
@@ -66,17 +78,26 @@ async function renderIntro() {
         "need-login",
         "need-login-text",
         loggedIn,
-        "<b>Signed in to Twitch</b> in this browser.",
-        '<b>Sign in to Twitch</b> in this browser. Twitch gives 1440p only to signed-in viewers. <a href="https://www.twitch.tv/login" target="_blank" rel="noreferrer">Sign in</a>'
+        loggedIn
+            ? { bold: "Signed in to Twitch", rest: "in this browser." }
+            : {
+                  bold: "Sign in to Twitch",
+                  rest: "in this browser. Twitch gives 1440p only to signed-in viewers.",
+                  link: { label: "Sign in", href: "https://www.twitch.tv/login" },
+              }
     );
     setNeed(
         "need-hevc",
         "need-hevc-text",
         hevc,
-        "<b>HEVC playback</b> works in this browser.",
-        (TW2K.isFirefox()
-            ? "<b>This browser can't play HEVC</b>, which Twitch uses for 1440p. Firefox needs hardware decoding for it: update Firefox and keep hardware acceleration on in Settings › General › Performance."
-            : "<b>This browser can't play HEVC</b>, which Twitch uses for 1440p. In Chrome, turn on “Use graphics acceleration when available” in Settings › System and restart.")
+        hevc
+            ? { bold: "HEVC playback", rest: "works in this browser." }
+            : {
+                  bold: "This browser can't play HEVC,",
+                  rest: TW2K.isFirefox()
+                      ? "which Twitch uses for 1440p. Firefox needs hardware decoding for it: update Firefox and keep hardware acceleration on in Settings › General › Performance."
+                      : "which Twitch uses for 1440p. In Chrome, turn on “Use graphics acceleration when available” in Settings › System and restart.",
+              }
     );
 }
 
