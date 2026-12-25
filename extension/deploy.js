@@ -38,6 +38,15 @@ const TW2KDeploy = (() => {
         }
     }
 
+    // A Worker with this name is already there, and deploying without its key
+    // would lock out every browser that uses it.
+    class WorkerExistsError extends Error {
+        constructor(scriptName) {
+            super(`A Worker named "${scriptName}" already exists in this Cloudflare account.`);
+            this.workerExists = true;
+        }
+    }
+
     function randomKey(bytes = 16) {
         const buf = new Uint8Array(bytes);
         crypto.getRandomValues(buf);
@@ -99,12 +108,14 @@ const TW2KDeploy = (() => {
      * log(step, state, detail) — state: "run" | "ok" | "warn" | "fail"
      * Steps: token, account, subdomain, upload, route, live, placement
      * relayKey: keep an existing key (update); a new one is made otherwise.
+     * replace: go on even if the Worker exists and its key will change.
      */
     async function deployRelay({
         token,
         workerSource,
         scriptName = "twitch-relay",
         relayKey,
+        replace = false,
         accountId,
         log = () => {},
         fetchImpl = fetch,
@@ -138,8 +149,14 @@ const TW2KDeploy = (() => {
         }
         log("subdomain", "ok", `${subdomain}.workers.dev`);
 
-        const key = relayKey || randomKey();
         log("upload", "run");
+        if (!relayKey && !replace) {
+            // If the list can't be read, deploy as before.
+            const list = await api("List Workers", "GET", `/accounts/${account.id}/workers/scripts`, { allowFail: true });
+            const scripts = (list.ok && list.data && list.data.result) || [];
+            if (scripts.some((w) => w.id === scriptName)) throw new WorkerExistsError(scriptName);
+        }
+        const key = relayKey || randomKey();
         const up = await api("Upload relay", "PUT", `/accounts/${account.id}/workers/scripts/${scriptName}`, {
             body: buildUploadForm(workerSource, key),
         });

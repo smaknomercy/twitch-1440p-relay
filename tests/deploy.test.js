@@ -13,7 +13,7 @@ function load() {
 }
 
 // Fake Cloudflare API plus the deployed relay on workers.dev
-function fakeCloudflare({ subdomain = "me", accounts = [{ id: "acc1", name: "Me" }], egress = "US", geo = false, liveAfter = 1 } = {}) {
+function fakeCloudflare({ subdomain = "me", accounts = [{ id: "acc1", name: "Me" }], egress = "US", geo = false, liveAfter = 1, workers = [] } = {}) {
     const calls = [];
     let deployed = null;
     let enabled = false;
@@ -26,6 +26,7 @@ function fakeCloudflare({ subdomain = "me", accounts = [{ id: "acc1", name: "Me"
         if (url.includes("/accounts?per_page")) return json({ success: true, result: accounts });
         if (url.endsWith("/workers/subdomain"))
             return subdomain ? json({ success: true, result: { subdomain } }) : json({ success: false, errors: [{ code: 10007, message: "not found" }] }, 404);
+        if (url.endsWith("/workers/scripts")) return json({ success: true, result: workers.map((id) => ({ id })) });
         if (opts.method === "PUT") {
             const meta = JSON.parse(await opts.body.get("metadata").text());
             deployed = { meta, code: await opts.body.get("worker.js").text() };
@@ -131,4 +132,19 @@ test("a token Cloudflare doesn't accept is explained, with the original code", a
     const fetchImpl = async () =>
         new Response(JSON.stringify({ success: false, errors: [{ code: 6003, message: "Invalid request headers" }] }), { status: 400 });
     await assert.rejects(D.listAccounts({ token: "T", fetchImpl }), /didn't accept this token.*6003/);
+});
+
+test("an existing Worker isn't replaced silently: its key would change", async () => {
+    const D = load();
+    const deploy = (extra) => {
+        const cf = fakeCloudflare({ workers: ["relay"] });
+        return { cf, done: D.deployRelay({ token: "T", workerSource: "x", scriptName: "relay", fetchImpl: cf.fetchImpl, sleep: noSleep, ...extra }) };
+    };
+    const first = deploy();
+    await assert.rejects(first.done, (e) => e.workerExists === true);
+    assert.equal(first.cf.deployed, null, "nothing uploaded");
+
+    // Confirmed, or an update that keeps the key: goes through.
+    assert.equal((await deploy({ replace: true }).done).live, true);
+    assert.equal((await deploy({ relayKey: "existing-key-1234567890" }).done).relayKey, "existing-key-1234567890");
 });

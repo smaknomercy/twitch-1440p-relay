@@ -99,7 +99,7 @@ Watch on the mobile site, `m.twitch.tv`: tap the video → ⚙️ → **1440p60*
 
 <br clear="right">
 
-The setup page opens by itself. **Already have a relay**, for example from another browser? Choose **I already have a relay** and enter its address and key: they are in the popup there, under ⚙️. One relay works for all your devices.
+The setup page opens by itself. **Already have a relay**, for example from another browser? Choose **I already have a relay** and enter its address and key: they are in the popup there, under ⚙️. One relay works for all your devices. Don't deploy it again on the second one: that makes a new key, and the first device stops working until you enter the new key there.
 
 ### 2. Deploy the relay from the setup page
 

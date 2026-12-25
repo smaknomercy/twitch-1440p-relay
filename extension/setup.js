@@ -137,6 +137,9 @@ function deployError(message) {
     }
 }
 
+// Worker name the person agreed to replace, after the "already exists" warning.
+let replaceWorker = "";
+
 async function onDeploy() {
     const token = $("token").value.trim();
     const scriptName = $("worker-name").value.trim().toLowerCase();
@@ -197,6 +200,7 @@ async function onDeploy() {
             workerSource,
             scriptName,
             relayKey: mode === "update" && current && current.relayKey ? current.relayKey : undefined,
+            replace: replaceWorker === scriptName,
             accountId: $("account-field").hidden ? undefined : $("account").value,
             log: logStep,
         });
@@ -205,7 +209,16 @@ async function onDeploy() {
         $("token").value = "";
         await renderDone({ geoLimited: res.geoLimited, live: res.live, version: res.version });
     } catch (err) {
-        deployError(String(err.message || err));
+        if (err.workerExists) {
+            deployError(
+                `${err.message} If it's your relay, go back and choose “I already have a relay”: its key is in the popup of the other browser, under ⚙️. ` +
+                    "Replacing it makes a new key, and your other browsers stop working until you enter that key there."
+            );
+            replaceWorker = scriptName;
+            $("deploy").textContent = "Replace it";
+        } else {
+            deployError(String(err.message || err));
+        }
     } finally {
         $("deploy").disabled = false;
     }
@@ -308,6 +321,13 @@ async function init() {
         $(id).addEventListener("input", () => {
             $(id).classList.remove("invalid");
             if (id === "token") $("deploy-error").hidden = true;
+        });
+    }
+    // Another name or account: ask again before replacing anything.
+    for (const id of ["worker-name", "account"]) {
+        $(id).addEventListener("input", () => {
+            replaceWorker = "";
+            $("deploy").textContent = "Deploy relay";
         });
     }
 

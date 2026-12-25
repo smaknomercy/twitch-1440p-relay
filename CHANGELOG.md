@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Setup page: warns before replacing a relay that already exists. That makes a new key, and your other browsers stop working until you enter it there.
+
 ## 4.1.0 — 2026-12-25
 
 - Firefox 140+, as a signed XPI in Releases. 1440p needs HEVC, which Firefox plays only with hardware decoding; the popup says when it can't.
