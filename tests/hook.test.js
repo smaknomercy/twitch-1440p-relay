@@ -98,7 +98,7 @@ function loadHook({ relay = RELAY, cookie = `x=1; auth-token=${TOKEN}`, relayHea
 }
 
 // Run the code that hook.js generated for a worker in a fake worker scope
-function runWorkerCode(code, { BroadcastChannel, relayHeaders = {} } = {}) {
+function runWorkerCode(code, { BroadcastChannel, relayHeaders = {}, playlist = "" } = {}) {
     const imported = [];
     const fetchCalls = [];
     const scope = {
@@ -110,7 +110,7 @@ function runWorkerCode(code, { BroadcastChannel, relayHeaders = {} } = {}) {
         importScripts: (u) => imported.push(u),
         fetch: async (url, opts) => {
             fetchCalls.push({ url: String(url), opts });
-            return { ok: true, headers: { get: (h) => relayHeaders[h] ?? "" } };
+            return Object.assign(new Response(playlist, { headers: relayHeaders }));
         },
     };
     scope.self = scope;
@@ -250,7 +250,7 @@ test("reports variants, relay version and login with the status", async () => {
     assert.equal(st.loggedIn, true);
 });
 
-test("counts segment bytes from the worker and posts playback stats", async () => {
+test("posts playback stats; no measured bitrate without a decoder counter (Firefox)", () => {
     let frames = 0;
     const video = {
         videoWidth: 2560,
@@ -262,20 +262,33 @@ test("counts segment bytes from the worker and posts playback stats", async () =
         getVideoPlaybackQuality: () => ({ totalVideoFrames: (frames += 120), droppedVideoFrames: 0 }),
     };
     const env = loadHook({ videos: [video] });
-    new env.page.Worker("https://assets.twitch.tv/assets/player-worker.js");
-    const segHeaders = { "Content-Length": "2500000" };
-    const { scope } = runWorkerCode(env.blobs.get(env.created[0].url).text, { BroadcastChannel: env.BroadcastChannel, relayHeaders: segHeaders });
-
-    await scope.fetch("https://video-edge-abc.fra05.abs.hls.ttvnw.net/v1/segment/xyz.ts");
-    await new Promise((r) => setTimeout(r, 0));
     env.tick();
     env.tick();
-
     const stats = env.posted.filter((p) => p.data.__tw2k === "stats").at(-1).data.stats;
     assert.equal(stats.width, 2560);
     assert.equal(stats.height, 1440);
     assert.equal(stats.buffer, 1.5);
-    assert.ok(stats.bitrateKbps > 0, "bitrate from segment bytes");
+    assert.equal(stats.bitrateKbps, 0);
+});
+
+test("reports the playlist's declared bitrates, and leaves the playlist readable", async () => {
+    const playlist = [
+        "#EXTM3U",
+        '#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1,BANDWIDTH=9012000,RESOLUTION=2560x1440,CODECS="hev1.1.6.L150.90,mp4a.40.2",FRAME-RATE=60.000',
+        "https://example/1440.m3u8",
+        '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.64002A,mp4a.40.2"',
+        "https://example/1080.m3u8",
+        '#EXT-X-STREAM-INF:BANDWIDTH=160000,CODECS="mp4a.40.2"',
+        "https://example/audio.m3u8",
+    ].join("\n");
+    const env = loadHook();
+    new env.page.Worker("https://assets.twitch.tv/assets/player-worker.js");
+    const { scope } = runWorkerCode(env.blobs.get(env.created[0].url).text, { BroadcastChannel: env.BroadcastChannel, playlist });
+    const r = await scope.fetch("https://usher.ttvnw.net/api/v2/channel/hls/somechannel.m3u8");
+    await new Promise((res) => setTimeout(res, 0));
+    const st = env.posted.find((p) => p.data.__tw2k === "status").data.status;
+    assert.deepEqual(st.bitrates.split(",").sort(), ["1080:6000", "1440:9012"]);
+    assert.equal(await r.text(), playlist);
 });
 
 test("bitrate comes from the decoder byte count when Chrome has it", async () => {

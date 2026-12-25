@@ -35,7 +35,29 @@ var TW2K = {
     },
 
     // Relay version this extension ships with (relay/worker.js VERSION).
-    RELAY_VERSION: "4.0.0",
+    RELAY_VERSION: "4.1.0",
+    // Oldest relay this extension works with. The popup offers an update
+    // only below this, so a small relay change doesn't nag everyone.
+    RELAY_REQUIRED: "4.0.0",
+    // The mobile site needs a relay that accepts requests from m.twitch.tv.
+    RELAY_REQUIRED_MOBILE: "4.1.0",
+
+    TWITCH_ORIGINS: ["https://www.twitch.tv/*", "https://m.twitch.tv/*"],
+
+    // "https://m.twitch.tv/name" → { mobile: true, channel: "name" }; null elsewhere
+    parseTwitchUrl(url) {
+        const m = String(url || "").match(/^https:\/\/(www|m)\.twitch\.tv(?:\/([a-z0-9_]{1,25})(?=[/?#]|$))?/i);
+        return m && /^https:\/\/(www|m)\.twitch\.tv(?:[/?#]|$)/i.test(url) ? { mobile: m[1].toLowerCase() === "m", channel: m[2] || "" } : null;
+    },
+
+    // Firefox or Chrome, from the extension's own URL scheme.
+    isFirefox() {
+        try {
+            return chrome.runtime.getURL("").startsWith("moz-extension://");
+        } catch {
+            return false;
+        }
+    },
 
     // Does Twitch cap quality by location where the relay runs? From the
     // relay's token check: true (AUTHZ_GEO), false (no geo cap) or null

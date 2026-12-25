@@ -17,3 +17,5 @@ jobs:
         run: npm run check
       - name: Tests
         run: npm test
+      - name: Lint the Firefox package
+        run: npm run build && npx --yes web-ext@10 lint --source-dir dist/firefox

@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.1.0 — 2026-12-25
+
+- Firefox 140+, as a signed XPI in Releases. 1440p needs HEVC, which Firefox plays only with hardware decoding; the popup says when it can't.
+- Phones: 1440p on the mobile site (`m.twitch.tv`) in Firefox for Android 142+. Needs relay 4.1.0; the popup offers the update there.
+- Popup: the bitrate comes from the stream's playlist, marked `~`, when the browser can't measure it. The frame rate is the stream's own.
+- Vertical streams are named by their short side: 1080×1920 is 1080p.
+- Setup page: says what's wrong when the Cloudflare token is missing, isn't accepted, or is the relay key by mistake.
+- Relay 4.1.0: also accepts requests from `m.twitch.tv` and from Firefox extension pages. On the desktop site, relays from 4.0.0 on keep working without an update.
+- Release files are now named `…-chrome-*.zip` and `…-firefox-*.xpi`.
+
 ## 4.0.1 — 2026-12-25
 
 - The relay no longer has to run in the US. The setup page and the popup now ask whether Twitch caps quality where the relay runs (`AUTHZ_GEO` in its token), not which country it is in, so a relay in, say, Germany passes. The signal chain's **US** link is now **Region**. ([#1](https://github.com/smaknomercy/twitch-1440p-relay/issues/1))

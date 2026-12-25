@@ -74,7 +74,9 @@ async function renderIntro() {
         "need-hevc-text",
         hevc,
         "<b>HEVC playback</b> works in this browser.",
-        "<b>This browser can't play HEVC</b>, which Twitch uses for 1440p. In Chrome, turn on “Use graphics acceleration when available” in Settings › System and restart."
+        (TW2K.isFirefox()
+            ? "<b>This browser can't play HEVC</b>, which Twitch uses for 1440p. Firefox needs hardware decoding for it: update Firefox and keep hardware acceleration on in Settings › General › Performance."
+            : "<b>This browser can't play HEVC</b>, which Twitch uses for 1440p. In Chrome, turn on “Use graphics acceleration when available” in Settings › System and restart.")
     );
 }
 
@@ -118,7 +120,19 @@ async function onDeploy() {
     const token = $("token").value.trim();
     const scriptName = $("worker-name").value.trim().toLowerCase();
     $("token").classList.toggle("invalid", !token);
-    if (!token) return $("token").focus();
+    $("deploy-error").hidden = true;
+    if (!token) {
+        $("deploy-error").textContent = "Paste a Cloudflare token first: step 1 creates one.";
+        $("deploy-error").hidden = false;
+        return $("token").focus();
+    }
+
+    if (current && token === current.relayKey) {
+        $("token").classList.add("invalid");
+        $("deploy-error").textContent = "This is your relay key, not a Cloudflare token. Step 1 creates the token.";
+        $("deploy-error").hidden = false;
+        return $("token").focus();
+    }
 
     // Ask for Cloudflare and workers.dev access only now, on this click.
     let granted = false;
@@ -195,6 +209,14 @@ async function onManualSave() {
         return $("manual-key").focus();
     }
 
+    // Firefox applies CORS to extension pages unless they have access to the
+    // site; relays before 4.1.0 don't allow moz-extension:// origins.
+    if (TW2K.isFirefox() && /\.workers\.dev$/.test(new URL(url).hostname)) {
+        try {
+            await chrome.permissions.request({ origins: ["https://*.workers.dev/*"] });
+        } catch {}
+    }
+
     $("manual-save").disabled = true;
     try {
         const auth = await TW2KUI.twitchAuth();
@@ -234,7 +256,12 @@ async function renderDone({ geoLimited, live, version, manual = false }) {
             "Twitch caps 1440p where this relay runs. Deploy it from here or with Wrangler: both pin the relay to the US, where Twitch doesn't cap it."
         );
     if (!loggedIn) hints.push("Sign in to Twitch in this browser: 1440p is only for signed-in viewers.");
-    if (!hevc) hints.push("Turn on graphics acceleration in Chrome (Settings › System) and restart, so the browser can play HEVC.");
+    if (!hevc)
+        hints.push(
+            TW2K.isFirefox()
+                ? "Keep hardware acceleration on in Firefox (Settings › General › Performance) and update Firefox, so it can play HEVC."
+                : "Turn on graphics acceleration in Chrome (Settings › System) and restart, so the browser can play HEVC."
+        );
     $("done-hint").textContent = hints.join(" ");
     $("done-hint").hidden = hints.length === 0;
 
@@ -257,7 +284,10 @@ async function init() {
     $("deploy").addEventListener("click", onDeploy);
     $("manual-save").addEventListener("click", onManualSave);
     for (const id of ["token", "manual-url", "manual-key"]) {
-        $(id).addEventListener("input", () => $(id).classList.remove("invalid"));
+        $(id).addEventListener("input", () => {
+            $(id).classList.remove("invalid");
+            if (id === "token") $("deploy-error").hidden = true;
+        });
     }
 
     await renderIntro();

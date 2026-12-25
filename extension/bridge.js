@@ -50,6 +50,7 @@ function cleanStatus(st) {
         maxRes: String(st.maxRes || ""),
         height: Number(st.height) || 0,
         variants: String(st.variants || ""),
+        bitrates: String(st.bitrates || ""),
         relayVersion: String(st.relayVersion || ""),
         reasons: st.reasons && typeof st.reasons === "object" ? st.reasons : {},
         loggedIn: !!st.loggedIn,

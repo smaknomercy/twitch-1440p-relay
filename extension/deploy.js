@@ -21,10 +21,18 @@ const TW2KDeploy = (() => {
         "&accountId=%2A&zoneId=all&name=" +
         encodeURIComponent("Twitch 1440p Relay");
 
+    // Cloudflare's codes for a malformed, unknown or expired token.
+    const BAD_TOKEN_CODES = [1000, 6003, 6111, 9109];
+
     class CloudflareError extends Error {
         constructor(step, status, errors) {
             const text = (errors || []).map((e) => `${e.code}: ${e.message}`).join("; ") || `HTTP ${status}`;
-            super(`${step} failed: ${text}`);
+            const badToken = (errors || []).some((e) => BAD_TOKEN_CODES.includes(e.code));
+            super(
+                badToken
+                    ? `Cloudflare didn't accept this token. Copy it again, or create a new one in step 1. (${text})`
+                    : `${step} failed: ${text}`
+            );
             this.step = step;
             this.status = status;
         }

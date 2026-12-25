@@ -125,3 +125,10 @@ test("parses workers.dev URLs and builds the token template link", () => {
     const u = new URL(D.TOKEN_TEMPLATE_URL);
     assert.deepEqual(JSON.parse(u.searchParams.get("permissionGroupKeys")), [{ key: "workers_scripts", type: "edit" }]);
 });
+
+test("a token Cloudflare doesn't accept is explained, with the original code", async () => {
+    const D = load();
+    const fetchImpl = async () =>
+        new Response(JSON.stringify({ success: false, errors: [{ code: 6003, message: "Invalid request headers" }] }), { status: 400 });
+    await assert.rejects(D.listAccounts({ token: "T", fetchImpl }), /didn't accept this token.*6003/);
+});

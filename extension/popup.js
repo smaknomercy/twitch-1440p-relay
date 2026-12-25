@@ -13,7 +13,13 @@ const state = {
     playback: null,
     hevc: TW2K.canPlayHevc(),
     toggledNow: false,
+    mobile: false, // m.twitch.tv
+    hostAccess: true,
+    firefox: TW2K.isFirefox(),
 };
+
+// One of them is enough: ask for the site of the current tab.
+const twitchOrigins = () => [TW2K.TWITCH_ORIGINS[state.mobile ? 1 : 0]];
 
 function openPage(url) {
     chrome.tabs.create({ url });
@@ -100,7 +106,9 @@ async function loadTab() {
     try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         state.tab = tab || null;
-        state.onTwitch = !!(tab && tab.url && /^https:\/\/www\.twitch\.tv\//.test(tab.url));
+        const at = TW2K.parseTwitchUrl(tab && tab.url);
+        state.onTwitch = !!at;
+        state.mobile = !!(at && at.mobile);
     } catch {
         state.tab = null;
         state.onTwitch = false;
@@ -108,8 +116,8 @@ async function loadTab() {
 }
 
 function channelFromTab() {
-    const m = state.tab && state.tab.url && state.tab.url.match(/^https:\/\/www\.twitch\.tv\/([a-z0-9_]{1,25})(?:[/?#]|$)/i);
-    return m ? m[1] : "twitch";
+    const at = TW2K.parseTwitchUrl(state.tab && state.tab.url);
+    return (at && at.channel) || "twitch";
 }
 
 async function loadPlayback() {
@@ -161,6 +169,13 @@ function onFixAction() {
     if (kind === "update") return openPage(setupUrl("#update"));
     if (kind === "login") return openPage("https://www.twitch.tv/login");
     if (kind === "chrome-settings") return openPage("chrome://settings/system");
+    if (kind === "grant-twitch") {
+        // Must be called right in the click handler.
+        chrome.permissions.request({ origins: twitchOrigins() }).then((ok) => {
+            state.hostAccess = !!ok;
+            render();
+        });
+    }
 }
 
 async function onToggle() {
@@ -201,6 +216,9 @@ async function init() {
     }
 
     await loadTab();
+    try {
+        state.hostAccess = await chrome.permissions.contains({ origins: twitchOrigins() });
+    } catch {}
     await loadPlayback();
     render();
 

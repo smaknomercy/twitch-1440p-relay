@@ -25,7 +25,7 @@
   </tr>
 </table>
 
-A small Chrome extension plus a Cloudflare Worker **you deploy yourself**. Only the master playlist (a few KB) goes through the Worker; the video streams directly from Twitch, so there's no extra latency and no bandwidth cost.
+A small extension for Chrome and Firefox plus a Cloudflare Worker **you deploy yourself**. Only the master playlist (a few KB) goes through the Worker; the video streams directly from Twitch, so there's no extra latency and no bandwidth cost.
 
 > Based on [ddaccu/twitch-2k-unlocker](https://github.com/ddaccu/twitch-2k-unlocker). The original stopped working once Twitch moved playlist requests into the player's Web Worker; this version is reworked to handle that and fixes a security issue in the relay.
 
@@ -52,8 +52,9 @@ sequenceDiagram
 - `extension/hook.js` runs in the page and wraps `window.Worker`, injecting a `fetch` patch into the player's worker. Only usher `.m3u8` requests are redirected to your relay. It also measures what is playing (resolution, frame rate, bitrate, dropped frames).
 - `extension/bridge.js` passes the relay settings to the page and reports back to the popup and the toolbar badge.
 - `extension/setup.html` deploys the relay to your Cloudflare account through the Cloudflare API, with the US placement.
+- `scripts/build.mjs` makes the Chrome and Firefox packages from the same `extension/` folder.
 - `relay/worker.js` requests a fresh token from Twitch GQL, swaps it into the usher URL and returns the playlist.
-- The setup page and Wrangler pin the relay near `aws:us-east-1`, where Twitch doesn't cap quality. Without a placement, Cloudflare runs it in the data center closest to you. That also works if Twitch doesn't cap 1440p in that data center's country, which is often the case; the popup's **Region** link tells you.
+- The setup page and Wrangler pin the relay near `aws:us-east-1`, where Twitch doesn't cap quality. Without a placement, Cloudflare runs it in the data center closest to you. That also works if Twitch doesn't cap 1440p in that data center's country, which is often the case; the **Region** link in the popup tells you.
 
 <details>
 <summary>Proof: player stats with the extension on</summary>
@@ -61,7 +62,7 @@ sequenceDiagram
 <img src="docs/images/video-stats.png" width="480" alt="Twitch video stats: 2560x1440, 60 FPS, HEVC (hev1) codec">
 </details>
 
-> 1440p only appears if the **streamer** broadcasts in 1440p (Enhanced Broadcasting). Twitch uses HEVC for it, so your browser needs HEVC hardware decoding (Chrome on recent macOS/Windows with hardware acceleration enabled).
+> 1440p only appears if the **streamer** broadcasts in 1440p (Enhanced Broadcasting). Twitch uses HEVC for it, so your browser needs HEVC hardware decoding: Chrome or Firefox on a recent computer with hardware acceleration enabled, or Firefox on a phone that decodes HEVC. The popup tells you if yours can't play it.
 
 ## What this involves — read this
 
@@ -69,25 +70,43 @@ sequenceDiagram
 - **Setup uses a Cloudflare API token once**, with a single permission (Workers Scripts: Edit), to upload the relay. The extension keeps it in memory for that one step and doesn't store it. Give it a short expiry and delete it afterwards.
 - **Your Twitch account asks for streams from the relay's address** (in the US by default) while you watch from elsewhere. It works today, but Twitch may treat it as unusual activity, and it may go against Twitch's Terms of Service. Use at your own risk.
 - The relay needs its key (`RELAY_KEY`) on every request; without it, it answers `403`, so nobody else can use your Worker. The extension sends the key in the request body, so it doesn't end up in Cloudflare's request logs.
-- The relay only fetches `https://usher.ttvnw.net` playlists (checked by parsed hostname) and only asks Twitch for playback tokens.
+- The relay only fetches `https://usher.ttvnw.net` playlists (checked by parsed hostname) and asks Twitch for playback tokens. For the check in the popup and on the setup page it also asks `ipinfo.io` where it runs itself; nothing about you is sent there.
 
 ## Setup
 
-You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account, Chrome (or Edge, Brave, Opera), and to be signed in to Twitch.
+You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account, Chrome (or Edge, Brave, Opera) or Firefox 140+ (142+ on Android), and to be signed in to Twitch in that browser.
 
 ### 1. Install the extension
 
-1. Download `twitch-1440p-relay-extension-*.zip` from [Releases](https://github.com/smaknomercy/twitch-1440p-relay/releases) and unzip it.
+**Chrome, Edge, Brave, Opera**
+
+1. Download `twitch-1440p-relay-chrome-*.zip` from [Releases](https://github.com/smaknomercy/twitch-1440p-relay/releases) and unzip it.
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and select the unzipped folder.
 
-The setup page opens by itself.
+**Firefox**
+
+Open `twitch-1440p-relay-firefox-*.xpi` from [Releases](https://github.com/smaknomercy/twitch-1440p-relay/releases) in Firefox and confirm. The file is signed by Mozilla. Firefox lists the data the extension sends out: your Twitch session token and the channel you watch, which go to your own relay.
+
+**Firefox for Android**
+
+<img src="docs/images/android.png" width="300" align="right" alt="Quality menu of the Twitch mobile site with 1440p60 selected">
+
+1. Download the same `twitch-1440p-relay-firefox-*.xpi` to the phone.
+2. In Firefox, open **Settings** → **About Firefox** and tap the logo five times. This unlocks a hidden setting.
+3. Go back to **Settings**, tap **Install extension from file** and pick the XPI.
+
+Watch on the mobile site, `m.twitch.tv`: tap the video → ⚙️ → **1440p60**. It needs relay 4.1.0 or newer.
+
+<br clear="right">
+
+The setup page opens by itself. **Already have a relay**, for example from another browser? Choose **I already have a relay** and enter its address and key: they are in the popup there, under ⚙️. One relay works for all your devices.
 
 ### 2. Deploy the relay from the setup page
 
 <img src="docs/images/setup.png" width="420" align="right" alt="Setup page: create a Cloudflare token, paste it, deploy the relay">
 
 1. Click **Set up with Cloudflare**, then **Create token in Cloudflare**. Cloudflare opens with the one permission the relay needs already selected. If you have more than one Cloudflare account, pick the relay's account instead of *All accounts*. Set the expiry to 7 days, create the token and copy it.
-2. Paste it and click **Deploy relay**. Chrome asks to let the extension reach `api.cloudflare.com` and `workers.dev`: allow it.
+2. Paste it and click **Deploy relay**. The browser asks to let the extension reach `api.cloudflare.com` and `workers.dev`: allow it.
 3. The page uploads the relay, makes a key, pins the relay to the US and checks that Twitch doesn't cap quality there.
 
 When the signal chain is green, open a stream that broadcasts in 1440p. Delete the Cloudflare token afterwards.
@@ -127,11 +146,11 @@ The setup page then checks the relay. If its **Region** link is red, Twitch caps
 
 The popup shows what is playing on the current tab and, when 1440p is missing, why:
 
-- the quality that is actually playing, with codec, bitrate and dropped frames;
+- the quality that is actually playing, with codec, bitrate and dropped frames. Firefox can't measure the bitrate, so there it's the one the stream declares, marked `~`;
 - the **signal chain**: Relay → Key → Region → Login → HEVC, with the broken link marked. **Region** is green when Twitch doesn't cap quality where the relay runs;
 - the fix, when there is one: turn on hardware acceleration, sign in to Twitch, update or redeploy the relay, or pick 1440p in the player's menu.
 
-The toolbar badge shows the best quality the current stream offers: green (**2K**, **1080**, …) when Twitch doesn't limit you, yellow with the reason in the tooltip when it does, and **ERR** when the relay failed and the stream plays without it.
+The toolbar badge shows the best quality the current stream offers: green (**2K**, **1080**, …; Firefox shows **HD** for 1080p) when Twitch doesn't limit you, yellow with the reason in the tooltip when it does, and **ERR** when the relay failed and the stream plays without it.
 
 <img src="docs/images/badge.png" width="180" alt="Toolbar with a green 2K badge on the extension icon">
 
@@ -139,7 +158,11 @@ The toolbar badge shows the best quality the current stream offers: green (**2K*
 
 ### Updating
 
-Load the new ZIP from Releases (or `git pull`) and press ↻ on the extension in `chrome://extensions`. When the relay is older than the extension, the popup offers **Update**: paste a Cloudflare token and the relay is replaced in place, with the same address and key. With Wrangler: `git pull`, then `cd relay && npx wrangler deploy`.
+The extension doesn't update itself. Settings and the relay stay as they are.
+
+- **Chrome:** unzip the new ZIP from Releases over the old folder (or `git pull`) and press ↻ on the extension in `chrome://extensions`.
+- **Firefox:** open the new XPI, or on Android install it from file again.
+- **Relay:** when the extension needs a newer one, the popup offers **Update**. Paste a Cloudflare token and the relay is replaced in place, with the same address and key. With Wrangler: `git pull`, then `cd relay && npx wrangler deploy`.
 
 ## Troubleshooting
 
@@ -159,26 +182,28 @@ Still stuck? [Open an issue](https://github.com/smaknomercy/twitch-1440p-relay/i
 
 - `storage`: relay address, key and on/off state.
 - `cookies`: read Twitch's `auth-token` cookie, to show whether you're signed in and to ask the relay for a 1440p token.
-- `https://www.twitch.tv/*`: run on Twitch pages.
+- `https://www.twitch.tv/*`, `https://m.twitch.tv/*`: run on Twitch pages.
 - `scripting`: reconnect to Twitch tabs that stayed open while the extension was turned off or updated, so you don't have to reload them.
-- Asked for only when you deploy from the setup page: `https://api.cloudflare.com/*` and `https://*.workers.dev/*`.
+- Asked for on the setup page, when needed: `https://api.cloudflare.com/*` to deploy, `https://*.workers.dev/*` to check the relay.
 
 ## Development
 
 ```bash
 npm run check        # syntax check
 npm test             # relay and extension tests (node:test, no dependencies)
+npm run build        # dist/chrome and dist/firefox
 npm run sync-relay   # copy relay/worker.js into the extension after changing it
 node scripts/twitch-compat.mjs   # check against live Twitch
 ```
 
-CI runs the tests on every push, and every night checks that Twitch still answers the way the relay expects; when it doesn't, it opens an issue. Pushing a `v*` tag that matches `extension/manifest.json` builds the extension ZIP and publishes a release with notes from `CHANGELOG.md`.
+CI runs the tests on every push, and every night checks that Twitch still answers the way the relay expects; when it doesn't, it opens an issue. Pushing a `v*` tag that matches `extension/manifest.json` builds the Chrome ZIP, signs the Firefox XPI and publishes a release with notes from `CHANGELOG.md`.
 
 ## Limitations
 
 - Twitch can change its player or token checks at any time and break this. The nightly check should notice first.
 - The relay's token is requested from a different IP than yours. It works today, but Twitch could start enforcing a match.
-- Chrome-based browsers only for now. Firefox may come later; 1440p there also depends on its HEVC support.
+- Firefox on Windows may not report HEVC support even where Chrome plays it; then 1440p stays locked there.
+- On phones it works only in Firefox for Android: Chrome for Android has no extensions, and the Twitch app isn't affected.
 
 ## Contributing
 

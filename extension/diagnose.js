@@ -10,6 +10,7 @@
 //   onTwitch  active tab is twitch.tv
 //   playback  { status, stats } from bridge.js, or null
 //   hevc      browser can decode HEVC
+//   mobile    active tab is the mobile site, m.twitch.tv
 // ============================================================
 
 const TW2KDiagnose = (() => {
@@ -23,6 +24,12 @@ const TW2KDiagnose = (() => {
                 const [h, fps, codec] = v.split(":");
                 return { height: Number(h) || 0, fps: Number(fps) || 0, codec: codec || "" };
             });
+    }
+
+    // "1440:9000,1080:6000" → kbps for a height, 0 if unknown
+    function declaredKbps(s, height) {
+        const item = String(s || "").split(",").find((x) => Number(x.split(":")[0]) === height);
+        return item ? Number(item.split(":")[1]) || 0 : 0;
     }
 
     function codecName(codec) {
@@ -59,17 +66,22 @@ const TW2KDiagnose = (() => {
     function figureFrom(stats, st, variants) {
         const height = (stats && stats.height) || (st && st.height) || 0;
         if (!height) return null;
-        const width = (stats && stats.width) || Math.round((height * 16) / 9);
+        const dims = (stats && stats.width && stats.dims) || `${Math.round((height * 16) / 9)}×${height}`;
         const v = variants.find((x) => x.height === height);
-        const fps = (stats && stats.fps >= 20 ? Math.round(stats.fps / 10) * 10 : 0) || (v && v.fps) || 0;
-        const meta = [`${width}×${height}`];
+        // The stream's own frame rate, as in Twitch's menu. The measured one drops
+        // when the page is hidden: on Android the popup covers it.
+        const fps = (v && v.fps) || (stats && stats.fps >= 20 ? Math.round(stats.fps / 10) * 10 : 0);
+        const meta = [dims];
         if (v && v.codec) meta.push(codecName(v.codec));
-        if (stats && stats.bitrateKbps >= 100) meta.push(`${(stats.bitrateKbps / 1000).toFixed(1)} Mbps`);
+        const mbps = (kbps) => (kbps / 1000).toFixed(1);
+        const declared = declaredKbps(st && st.bitrates, height);
+        if (stats && stats.bitrateKbps >= 100) meta.push(`${mbps(stats.bitrateKbps)} Mbps`);
+        else if (stats && declared >= 100) meta.push(`~${mbps(declared)} Mbps`); // from the playlist, not measured
         if (stats) meta.push(`${stats.droppedPct || 0}% dropped`);
         return { main: `${height}p`, rest: fps ? String(fps) : "", meta: meta.join(" · "), height };
     }
 
-    function diagnose({ settings, check, checkError, onTwitch, playback, hevc }) {
+    function diagnose({ settings, check, checkError, onTwitch, playback, hevc, hostAccess = true, firefox = false, mobile = false }) {
         const out = {
             view: "main",
             tone: "neutral", // ok | warn | bad | neutral
@@ -89,12 +101,24 @@ const TW2KDiagnose = (() => {
         out.chain = chainFrom({ check, checkError, hevc, playback });
 
         const relayVersion = (check && check.version) || (playback && playback.status && playback.status.relayVersion) || "";
-        if (settings.relayLegacy || (relayVersion && TW2K.compareVersions(relayVersion, TW2K.RELAY_VERSION) < 0)) {
+        const required = mobile ? TW2K.RELAY_REQUIRED_MOBILE : TW2K.RELAY_REQUIRED;
+        if (settings.relayLegacy || (relayVersion && TW2K.compareVersions(relayVersion, required) < 0)) {
             out.update = { from: relayVersion || "3.x", to: TW2K.RELAY_VERSION };
         }
 
         if (!settings.enabled) {
             out.status = "Off. Twitch plays as usual";
+            return out;
+        }
+
+        // Firefox lets people take away an extension's access to a site.
+        if (!hostAccess) {
+            out.tone = "bad";
+            out.status = "No access to twitch.tv";
+            out.fix = {
+                text: "The extension needs access to twitch.tv to send the stream's playlist through your relay.",
+                action: { label: "Allow access", kind: "grant-twitch" },
+            };
             return out;
         }
 
@@ -123,7 +147,9 @@ const TW2KDiagnose = (() => {
         }
 
         const st = playback && playback.status;
-        const stats = playback && playback.stats;
+        // Quality is the short side, so vertical video on the mobile site counts right.
+        const raw = playback && playback.stats;
+        const stats = raw ? { ...raw, dims: `${raw.width}×${raw.height}`, height: Math.min(raw.width || raw.height, raw.height) } : raw;
         if (!st && playback && playback.hook && !stats) {
             out.status = "Open a stream to see what's playing";
             return out;
@@ -139,6 +165,12 @@ const TW2KDiagnose = (() => {
         const streamMax = (best && best.height) || st.height || 0;
         out.figure = figureFrom(stats, st, variants);
 
+        if (!st.ok && mobile && out.update) {
+            out.tone = "warn";
+            out.status = "The mobile site needs a newer relay";
+            out.fix = { text: `Update the relay to ${out.update.to}: older ones don't accept requests from m.twitch.tv.`, action: { label: "Update relay", kind: "update" } };
+            return out;
+        }
         if (!st.ok) {
             out.tone = "bad";
             out.status = "The relay failed on this stream";
@@ -187,11 +219,16 @@ const TW2KDiagnose = (() => {
         if (hevcBest && !hevc && !playingBest) {
             out.tone = "warn";
             out.status = `Limited to ${variants.filter((v) => v.height < best.height).reduce((m, v) => Math.max(m, v.height), 0) || 1080}p on this stream`;
-            out.fix = {
-                text: "This stream has 1440p, but it comes in HEVC and this browser can't decode it.",
-                detail: "Turn on Use graphics acceleration when available in Chrome, restart Chrome and reload the stream.",
-                action: { label: "Open Chrome settings", kind: "chrome-settings" },
-            };
+            out.fix = firefox
+                ? {
+                      text: "This stream has 1440p, but it comes in HEVC and this browser can't decode it.",
+                      detail: "Firefox plays HEVC only with hardware decoding: update Firefox, and in Settings › General › Performance keep hardware acceleration on. Then restart and reload the stream.",
+                  }
+                : {
+                      text: "This stream has 1440p, but it comes in HEVC and this browser can't decode it.",
+                      detail: "Turn on Use graphics acceleration when available in Chrome, restart Chrome and reload the stream.",
+                      action: { label: "Open Chrome settings", kind: "chrome-settings" },
+                  };
             return out;
         }
 

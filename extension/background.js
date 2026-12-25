@@ -6,7 +6,9 @@
 //   the current stream offers ("2K", "1080", "ERR").
 // ============================================================
 
-importScripts("config.js");
+// Chrome: service worker, loads config.js here. Firefox: event page, the
+// manifest lists config.js before this file.
+if (typeof importScripts === "function") importScripts("config.js");
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
     await refreshBadge();
@@ -21,12 +23,15 @@ chrome.runtime.onStartup.addListener(refreshBadge);
 // have no bridge.js; hook.js keeps working in them, so reattach the bridge.
 async function attachOpenTabs() {
     try {
-        const tabs = await chrome.tabs.query({ url: "https://www.twitch.tv/*" });
+        const tabs = await chrome.tabs.query({ url: TW2K.TWITCH_ORIGINS });
         await Promise.all(tabs.map((t) => TW2K.attachBridge(t.id)));
     } catch {}
 }
 chrome.runtime.onInstalled.addListener(attachOpenTabs);
 attachOpenTabs();
+
+// Firefox picks black text on these colors by itself; Chrome uses white.
+chrome.action.setBadgeTextColor?.({ color: "#ffffff" });
 
 async function refreshBadge() {
     const { enabled, relayUrl } = await TW2K.load();
@@ -40,12 +45,14 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 // ---- Per-tab status from bridge.js ----
 
-const RES_BADGE = { ULTRA_HD: "4K", QUAD_HD: "2K", FULL_HD: "1080" };
+// Firefox fits only three characters in a badge, so "1080" becomes "HD" there.
+const FULL_HD_BADGE = TW2K.isFirefox() ? "HD" : "1080";
+const RES_BADGE = { ULTRA_HD: "4K", QUAD_HD: "2K", FULL_HD: FULL_HD_BADGE };
 
 function heightBadge(h) {
     if (h >= 2160) return "4K";
     if (h >= 1440) return "2K";
-    return String(h);
+    return h === 1080 ? FULL_HD_BADGE : String(h);
 }
 
 chrome.runtime.onMessage.addListener((msg, sender) => {

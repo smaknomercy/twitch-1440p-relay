@@ -87,3 +87,14 @@ test("compareVersions orders dotted versions", () => {
     assert.equal(TW2K.compareVersions("4.0.1", "4.0.0"), 1);
     assert.equal(TW2K.compareVersions("", "4.0.0"), -1);
 });
+
+test("parses Twitch pages, desktop and mobile, and nothing else", () => {
+    const { TW2K } = loadConfig();
+    const p = (u) => JSON.stringify(TW2K.parseTwitchUrl(u));
+    assert.equal(p("https://www.twitch.tv/some_channel?x=1"), JSON.stringify({ mobile: false, channel: "some_channel" }));
+    assert.equal(p("https://m.twitch.tv/some_channel/home"), JSON.stringify({ mobile: true, channel: "some_channel" }));
+    assert.equal(p("https://m.twitch.tv/"), JSON.stringify({ mobile: true, channel: "" }));
+    assert.equal(TW2K.parseTwitchUrl("https://www.twitch.tv.evil.example/x"), null);
+    assert.equal(TW2K.parseTwitchUrl("https://clips.twitch.tv/x"), null);
+    assert.equal(TW2K.parseTwitchUrl(undefined), null);
+});

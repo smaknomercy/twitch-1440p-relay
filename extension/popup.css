@@ -1,6 +1,8 @@
 /* Popup — 360 wide, design "D · Unslopped" */
 
 body { width: 360px; }
+/* Firefox for Android opens the popup full screen. */
+@media (pointer: coarse) { body { width: auto; } }
 .popup { display: flex; flex-direction: column; padding: 0 20px 20px; }
 .view { display: flex; flex-direction: column; flex: 1; }
 .spacer { flex: 1; min-height: 4px; }

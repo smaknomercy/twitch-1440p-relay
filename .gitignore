@@ -1,6 +1,9 @@
 # Node
 node_modules/
 
+# Built packages
+dist/
+
 # Wrangler
 .wrangler/
 .dev.vars

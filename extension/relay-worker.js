@@ -23,9 +23,10 @@
 //     to Twitch GQL only; it is never logged or stored
 // ============================================================
 
-const VERSION = "4.0.0";
+const VERSION = "4.1.0";
 const TWITCH_GQL = "https://gql.twitch.tv/gql";
 const USHER_HOST = "usher.ttvnw.net";
+const TWITCH_ORIGINS = ["https://www.twitch.tv", "https://m.twitch.tv"];
 const CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
 const AUTH_RE = /^OAuth [a-z0-9]{20,64}$/i;
 const LOGIN_RE = /^[a-z0-9_]{1,25}$/i;
@@ -40,7 +41,8 @@ const TOKEN_QUERY =
 // Twitch pages and the extension popup may call the relay from a browser.
 function corsHeaders(request) {
     const origin = request.headers.get("Origin") || "";
-    const allowed = origin === "https://www.twitch.tv" || origin.startsWith("chrome-extension://");
+    const allowed =
+        TWITCH_ORIGINS.includes(origin) || origin.startsWith("chrome-extension://") || origin.startsWith("moz-extension://");
     return {
         ...(allowed ? { "Access-Control-Allow-Origin": origin } : {}),
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -180,11 +182,15 @@ async function diagnose(request, target, auth) {
     });
 }
 
-// Highest video height listed in an HLS master playlist (0 if none).
+// Quality of a RESOLUTION: its short side, so a vertical 1080x1920 stream
+// counts as 1080p, the way Twitch's menu names it.
+const shortSide = (w, h) => Math.min(Number(w), Number(h));
+
+// Highest quality listed in an HLS master playlist (0 if none).
 function maxPlaylistHeight(m3u8) {
     let max = 0;
-    for (const m of m3u8.matchAll(/RESOLUTION=\d+x(\d+)/g)) {
-        max = Math.max(max, Number(m[1]));
+    for (const m of m3u8.matchAll(/RESOLUTION=(\d+)x(\d+)/g)) {
+        max = Math.max(max, shortSide(m[1], m[2]));
     }
     return max;
 }
@@ -196,12 +202,12 @@ function playlistVariants(m3u8) {
     const out = [];
     for (const line of m3u8.split("\n")) {
         if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
-        const res = line.match(/RESOLUTION=\d+x(\d+)/);
+        const res = line.match(/RESOLUTION=(\d+)x(\d+)/);
         if (!res) continue;
         const fps = line.match(/FRAME-RATE=([\d.]+)/);
         const codecs = line.match(/CODECS="([^"]+)"/);
         const video = codecs ? codecs[1].split(",").map((c) => c.trim()).find((c) => !c.startsWith("mp4a")) || "" : "";
-        out.push(`${res[1]}:${fps ? Math.round(Number(fps[1])) : ""}:${video.split(".")[0]}`);
+        out.push(`${shortSide(res[1], res[2])}:${fps ? Math.round(Number(fps[1])) : ""}:${video.split(".")[0]}`);
     }
     return out.join(",");
 }

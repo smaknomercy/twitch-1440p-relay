@@ -29,10 +29,21 @@ jobs:
             exit 1
           fi
 
-      - name: Build extension ZIP
+      - name: Build the Chrome ZIP
         run: |
-          cd extension
-          zip -r "../twitch-1440p-relay-extension-${GITHUB_REF_NAME}.zip" . -x ".*"
+          npm run build
+          cd dist/chrome
+          zip -r "../../twitch-1440p-relay-chrome-${GITHUB_REF_NAME}.zip" .
+
+      # Firefox installs only signed extensions. "unlisted" signs the package
+      # for self-distribution; it isn't published on addons.mozilla.org.
+      - name: Sign the Firefox package
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          npx --yes web-ext@10 sign --channel unlisted --source-dir dist/firefox --artifacts-dir signed
+          mv signed/*.xpi "twitch-1440p-relay-firefox-${GITHUB_REF_NAME}.xpi"
 
       - name: Release notes from CHANGELOG
         run: |
@@ -42,12 +53,12 @@ jobs:
             on && /^## / { exit }
             on { print }
           ' CHANGELOG.md > notes.md
-          printf '\n---\nInstall or update: download the ZIP below, unzip it and load it in `chrome://extensions` (see README). When the relay needs an update, the popup offers it; with Wrangler, run `cd relay && npx wrangler deploy`.\n' >> notes.md
+          printf '\n---\n**Chrome, Edge, Brave, Opera:** download the `chrome` ZIP, unzip it and load it in `chrome://extensions`. **Firefox 140+:** open the `firefox` XPI in Firefox. **Firefox for Android 142+:** install the same XPI from file. See README. When the relay needs an update, the popup offers it; with Wrangler, run `cd relay && npx wrangler deploy`.\n' >> notes.md
 
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "twitch-1440p-relay-extension-${GITHUB_REF_NAME}.zip" \
+          gh release create "$GITHUB_REF_NAME" "twitch-1440p-relay-chrome-${GITHUB_REF_NAME}.zip" "twitch-1440p-relay-firefox-${GITHUB_REF_NAME}.xpi" \
             --title "$GITHUB_REF_NAME" \
             --notes-file notes.md

@@ -83,8 +83,24 @@ test("wrong key, unreachable relay, missing key", () => {
 });
 
 test("outdated or legacy relay → update offer", () => {
-    assert.deepEqual(plain(diagnose({ ...base, check: { ...CHECK, version: "3.2.0" } }).update), { from: "3.2.0", to: "4.0.0" });
+    assert.deepEqual(plain(diagnose({ ...base, check: { ...CHECK, version: "3.2.0" } }).update), { from: "3.2.0", to: ctx.TW2K.RELAY_VERSION });
     assert.ok(diagnose({ ...base, settings: { ...SETTINGS, relayLegacy: true } }).update);
+});
+
+test("a relay at the required version, older than the shipped one, is not nagged", () => {
+    assert.equal(diagnose({ ...base, check: { ...CHECK, version: ctx.TW2K.RELAY_REQUIRED } }).update, null);
+});
+
+test("Firefox: no access to twitch.tv → ask for it", () => {
+    const d = diagnose({ ...base, hostAccess: false });
+    assert.equal(d.status, "No access to twitch.tv");
+    assert.equal(d.fix.action.kind, "grant-twitch");
+});
+
+test("Firefox without HEVC → Firefox advice, no Chrome settings button", () => {
+    const d = diagnose({ ...base, hevc: false, firefox: true, playback: { status: STATUS, stats: { ...STATS, width: 1920, height: 1080 } } });
+    assert.match(d.fix.detail, /Firefox/);
+    assert.equal(d.fix.action, undefined);
 });
 
 test("not on Twitch, turned off, stream not reloaded", () => {
@@ -107,4 +123,34 @@ test("Twitch page without a stream → asks to open one, not to reload", () => {
 test("tab without hook.js (opened before install) → reload", () => {
     const d = diagnose({ ...base, playback: { status: null, stats: null, hook: false } });
     assert.equal(d.status, "Reload the stream to use the relay");
+});
+
+test("no measured bitrate (Firefox) → the playlist's, marked as approximate", () => {
+    const status = { ...STATUS, bitrates: "1440:9012,1080:6000" };
+    const meta = (stats) => diagnose({ ...base, playback: { status, stats } }).figure.meta;
+    assert.equal(meta({ ...STATS, bitrateKbps: 0 }), "2560×1440 · HEVC · ~9.0 Mbps · 0% dropped");
+    assert.equal(meta(STATS), "2560×1440 · HEVC · 9.9 Mbps · 0% dropped");
+});
+
+test("vertical video counts by its short side", () => {
+    const status = { ...STATUS, height: 1080, variants: "1080:60:avc1" };
+    const d = plain(diagnose({ ...base, mobile: true, check: { ...CHECK, version: "4.1.0" }, playback: { status, stats: { ...STATS, width: 1080, height: 1920 } } }));
+    assert.equal(d.figure.main, "1080p");
+    assert.match(d.figure.meta, /^1080×1920 · H\.264/);
+    assert.equal(d.status, "This stream goes up to 1080p");
+    assert.equal(d.showFrames, false);
+});
+
+test("mobile site with an older relay → update it; desktop is not nagged", () => {
+    const playback = { status: { ...STATUS, ok: false, error: "relay unreachable" }, stats: STATS };
+    const d = plain(diagnose({ ...base, mobile: true, playback }));
+    assert.equal(d.update.to, ctx.TW2K.RELAY_VERSION);
+    assert.equal(d.fix.action.kind, "update");
+    assert.equal(diagnose(base).update, null);
+});
+
+test("shows the stream's frame rate, not a measurement slowed by a hidden page", () => {
+    const rest = (status) => diagnose({ ...base, playback: { status, stats: { ...STATS, fps: 41 } } }).figure.rest;
+    assert.equal(rest(STATUS), "60");
+    assert.equal(rest({ ...STATUS, variants: "" }), "40");
 });

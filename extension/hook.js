@@ -9,8 +9,7 @@
 //      patch injected before the player code runs.
 // Only usher master-playlist requests are sent to the relay.
 //
-// The patch also counts the bytes of video segments (for the bitrate
-// in the popup). Everything is reported to the extension:
+// What the playlist offers and what is playing is reported to the extension:
 //   worker --BroadcastChannel--> page --postMessage--> bridge.js
 // ============================================================
 
@@ -18,12 +17,26 @@
     "use strict";
 
     // Self-contained: this function is also stringified into workers.
-    function installFetchPatch(scope, getRelay, getAuth, report, countBytes, tag) {
+    function installFetchPatch(scope, getRelay, getAuth, report, tag) {
         if (scope.__tw2kPatched) return;
         scope.__tw2kPatched = true;
 
         const nativeFetch = scope.fetch.bind(scope);
-        const SEGMENT_RE = /\.hls\.ttvnw\.net\/v1\/segment\//;
+
+        // Declared bitrates of the master playlist as "quality:kbps" items,
+        // e.g. "1440:9000,1080:6000". For browsers that can't measure it.
+        function declaredBitrates(m3u8) {
+            const best = {};
+            for (const line of m3u8.split("\n")) {
+                if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+                const res = line.match(/RESOLUTION=(\d+)x(\d+)/);
+                const bw = line.match(/[:,]BANDWIDTH=(\d+)/);
+                if (!res || !bw) continue;
+                const quality = Math.min(Number(res[1]), Number(res[2])); // short side: vertical streams too
+                best[quality] = Math.max(best[quality] || 0, Math.round(Number(bw[1]) / 1000));
+            }
+            return Object.entries(best).map(([h, kbps]) => `${h}:${kbps}`).join(",");
+        }
 
         scope.fetch = async function (input, init) {
             let url = "";
@@ -57,11 +70,16 @@
                         try {
                             reasons = JSON.parse(r.headers.get("X-TW2K-Reasons") || "{}");
                         } catch {}
+                        let bitrates = "";
+                        try {
+                            bitrates = declaredBitrates(await r.clone().text());
+                        } catch {}
                         report({
                             ok: true,
                             maxRes: r.headers.get("X-TW2K-MaxRes") || "",
                             height: Number(r.headers.get("X-TW2K-Height")) || 0,
                             variants: r.headers.get("X-TW2K-Variants") || "",
+                            bitrates,
                             relayVersion: r.headers.get("X-TW2K-Version") || "",
                             reasons,
                             loggedIn: !!auth,
@@ -90,12 +108,7 @@
                 }
             }
 
-            const response = await nativeFetch(input, init);
-            if (SEGMENT_RE.test(url)) {
-                const n = Number(response.headers.get("Content-Length")) || 0;
-                if (n > 0) countBytes(n);
-            }
-            return response;
+            return nativeFetch(input, init);
         };
 
         console.log(tag, "fetch patch installed");
@@ -139,15 +152,6 @@
         }
     });
 
-    // Segment bytes from the last ~10 s, for the bitrate.
-    const BYTES_WINDOW_MS = 10000;
-    const bytesLog = [];
-    function countBytes(n) {
-        const now = performance.now();
-        bytesLog.push([now, n]);
-        while (bytesLog.length && now - bytesLog[0][0] > BYTES_WINDOW_MS) bytesLog.shift();
-    }
-
     // The page answers workers' auth requests with the current cookie,
     // so logging in or out doesn't require a page reload.
     try {
@@ -157,7 +161,6 @@
             if (!d) return;
             if (d.pageId !== PAGE_ID) return;
             if (d.type === "status") reportToExtension(d.status);
-            if (d.type === "bytes" && Number(d.n) > 0) countBytes(Number(d.n));
             if (d.type === "auth-request") bc.postMessage({ type: "auth", pageId: PAGE_ID, id: d.id, auth: getAuth() });
         };
     } catch {}
@@ -273,18 +276,14 @@
             if (v.buffered.length) buffer = Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime);
         } catch {}
 
-        // Smooth the decoder figure a little; segment bytes are the fallback.
+        // Smooth the decoder figure a little. Firefox has no such counter:
+        // 0 here, and the popup shows the playlist's declared bitrate.
         if (v.paused) kbpsLog.length = 0;
         if (decodedKbps > 0) {
             kbpsLog.push(decodedKbps);
             if (kbpsLog.length > 5) kbpsLog.shift();
         }
-        let bitrateKbps = kbpsLog.length ? Math.round(kbpsLog.reduce((a, b) => a + b, 0) / kbpsLog.length) : 0;
-        if (!bitrateKbps && bytesLog.length) {
-            const span = Math.max(2000, Math.min(BYTES_WINDOW_MS, now - bytesLog[0][0]));
-            const bytes = bytesLog.reduce((sum, [, n]) => sum + n, 0);
-            bitrateKbps = Math.round((bytes * 8) / span);
-        }
+        const bitrateKbps = kbpsLog.length ? Math.round(kbpsLog.reduce((a, b) => a + b, 0) / kbpsLog.length) : 0;
 
         window.postMessage(
             {
@@ -305,7 +304,7 @@
     setInterval(sampleStats, 2000);
 
     // ---- 1. Main window ----
-    installFetchPatch(window, getRelay, getAuth, reportToExtension, countBytes, TAG);
+    installFetchPatch(window, getRelay, getAuth, reportToExtension, TAG);
 
     // ---- 2. Workers ----
     const NativeWorker = window.Worker;
@@ -342,8 +341,7 @@
             const code =
                 `(${installFetchPatch.toString()})(self, () => (${JSON.stringify(relay)}), ` +
                 `(${workerAuth.toString()})(${ch}, ${pid}, ${JSON.stringify(getAuth())}), ` +
-                `(${workerPoster.toString()})(${ch}, ${pid}, "status", "status"), ` +
-                `(${workerPoster.toString()})(${ch}, ${pid}, "bytes", "n"), "[Twitch 2K][worker]");\n` +
+                `(${workerPoster.toString()})(${ch}, ${pid}, "status", "status"), "[Twitch 2K][worker]");\n` +
                 body;
             const wrapped = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
             super(wrapped, options);

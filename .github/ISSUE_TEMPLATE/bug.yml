@@ -39,6 +39,7 @@ body:
         - Brave
         - Opera
         - Firefox
+        - Firefox for Android
         - Other
     validations:
       required: true
@@ -54,7 +55,7 @@ body:
     attributes:
       label: Extension and relay versions
       description: In the popup, open ⚙️. It shows both.
-      placeholder: Relay 4.0.0 · extension 4.0.1
+      placeholder: Relay 4.1.0 · extension 4.1.0
     validations:
       required: true
   - type: dropdown

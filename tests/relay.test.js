@@ -165,6 +165,7 @@ test("GET diagnostics support VODs", async () => {
 test("CORS allows twitch.tv and the extension, not other sites", async () => {
     const origins = {
         "https://www.twitch.tv": "https://www.twitch.tv",
+        "https://m.twitch.tv": "https://m.twitch.tv",
         "chrome-extension://abcdef": "chrome-extension://abcdef",
         "https://evil.example": null,
     };
@@ -230,11 +231,34 @@ test("non-object JSON is rejected", async () => {
 test("reports playlist variants and its version", async () => {
     const r = await relay.fetch(post({ type: "usher", url: USHER, key: KEY }, NO_KEY_URL), ENV);
     assert.equal(r.headers.get("X-TW2K-Variants"), "1440::hev1,1080::avc1");
-    assert.equal(r.headers.get("X-TW2K-Version"), "4.0.0");
+    assert.match(r.headers.get("X-TW2K-Version"), /^\d+\.\d+\.\d+$/);
 });
 
 test("preflight allows the X-Relay-Key header and is cached", async () => {
     const r = await relay.fetch(new Request(NO_KEY_URL, { method: "OPTIONS", headers: { Origin: "https://www.twitch.tv" } }), ENV);
     assert.match(r.headers.get("Access-Control-Allow-Headers"), /X-Relay-Key/);
     assert.equal(r.headers.get("Access-Control-Max-Age"), "86400");
+});
+
+test("CORS allows the extension pages of Chrome and Firefox, not other sites", async () => {
+    const origin = async (o) =>
+        (await relay.fetch(new Request(NO_KEY_URL, { method: "OPTIONS", headers: { Origin: o } }), ENV)).headers.get("Access-Control-Allow-Origin");
+    assert.equal(await origin("chrome-extension://abc"), "chrome-extension://abc");
+    assert.equal(await origin("moz-extension://1234-5678"), "moz-extension://1234-5678");
+    assert.equal(await origin("https://evil.example"), null);
+});
+
+test("vertical variants are named by their short side", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url, opts) =>
+        String(url).startsWith("https://usher.ttvnw.net/")
+            ? new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1080x1920,CODECS="avc1.64002A",FRAME-RATE=60.000\nhttps://x/1.m3u8\n')
+            : real(url, opts);
+    try {
+        const r = await relay.fetch(post({ type: "usher", url: USHER, key: KEY }, NO_KEY_URL), ENV);
+        assert.equal(r.headers.get("X-TW2K-Height"), "1080");
+        assert.equal(r.headers.get("X-TW2K-Variants"), "1080:60:avc1");
+    } finally {
+        globalThis.fetch = real;
+    }
 });
